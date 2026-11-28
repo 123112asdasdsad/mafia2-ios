@@ -1379,11 +1379,18 @@ M(IDirect3DDevice9, Present) {
             static uint64_t last_copied = 0, last_read = 0;
             const uint32_t sh = g_hitch_shaders.load(std::memory_order_relaxed), tex = g_hitch_textures.load(std::memory_order_relaxed);
             const uint64_t copied = g_hitch_copied.load(std::memory_order_relaxed), rd = g_io_total_bytes.load(std::memory_order_relaxed);
+            // the render thread's own CPU time in this frame: close to frame_ms = heavy frame, much less = it waited
+            static double last_cpu_ms = 0;
+            timespec cts{};
+            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cts);
+            const double cpu_ms = double(cts.tv_sec) * 1000.0 + double(cts.tv_nsec) / 1e6;
+            const double frame_cpu = cpu_ms - last_cpu_ms;
+            last_cpu_ms = cpu_ms;
             if (frame_ms > 50 && frame > 300 && hitch_lines < 20) {
                 ++hitch_lines;
-                Log("perf: hitch %.0f ms at frame %llu: %u draws (%u in shadow maps), %u shaders, %u textures created, %llu KB copied, %llu KB read",
+                Log("perf: hitch %.0f ms at frame %llu: %u draws (%u in shadow maps), %u shaders, %u textures created, %llu KB copied, %llu KB read, render thread CPU %.0f ms",
                     frame_ms, (unsigned long long)frame, g_frame_draws, g_frame_shadow_draws, sh - last_sh, tex - last_tex,
-                    (unsigned long long)((copied - last_copied) >> 10), (unsigned long long)((rd - last_read) >> 10));
+                    (unsigned long long)((copied - last_copied) >> 10), (unsigned long long)((rd - last_read) >> 10), frame_cpu);
             }
             if (secs >= 10.0) hitch_lines = 0;
             last_sh = sh; last_tex = tex; last_copied = copied; last_read = rd;
