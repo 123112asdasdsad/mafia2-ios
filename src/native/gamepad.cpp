@@ -1,5 +1,6 @@
 // XInput 1.3 for the native host on SDL game controllers (any pad SDL knows: Xbox, PlayStation, Android
 // Bluetooth pads). Pads are given XInput slots 0..3 in the order they are first seen.
+#include <set>
 #include <SDL2/SDL.h>
 
 #include <cstring>
@@ -28,7 +29,15 @@ SDL_GameController* Pad(uint32_t index) {
     }
     if (!g_pads[index]) {
         for (int j = 0; j < SDL_NumJoysticks(); ++j) {
-            if (!SDL_IsGameController(j)) continue;
+            if (!SDL_IsGameController(j)) {  // seen once per device: why a pad does not work (issue #21)
+                static std::set<SDL_JoystickID> told;
+                if (told.insert(SDL_JoystickGetDeviceInstanceID(j)).second) {
+                    char guid[64];
+                    SDL_JoystickGetGUIDString(SDL_JoystickGetDeviceGUID(j), guid, sizeof guid);
+                    Log("xinput: joystick \"%s\" (%s) is not a game controller for SDL", SDL_JoystickNameForIndex(j), guid);
+                }
+                continue;
+            }
             SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(j);
             bool used = false;
             for (auto* p : g_pads) {

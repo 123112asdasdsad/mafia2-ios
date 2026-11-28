@@ -377,6 +377,10 @@ int main(int argc, char** argv) {
     }
 #ifdef __ANDROID__
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+    // PlayStation pads over Bluetooth: SDL's HIDAPI driver needs Bluetooth permissions the app doesn't ask for and can
+    // leave a DualShock 4 claimed but dead; Android's own driver (Android 10+) maps them as standard gamepads.
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS4, "0");
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5, "0");
 #endif
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER) != 0) Fatal("SDL_Init: %s", SDL_GetError());
     // The window exists before the game asks for one: CreateWindowExW hands out this one (user32.cpp).
