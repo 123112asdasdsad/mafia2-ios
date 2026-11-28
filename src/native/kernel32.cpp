@@ -1066,6 +1066,15 @@ K(CreateFileA) {
         mkdir(dir.c_str(), 0755);
     }
     int fd = open(host.c_str(), flags | O_CLOEXEC, 0644);
+    // Game archives: ask the kernel to read them into the page cache in the background right away. The engine streams
+    // the city from .sds files with synchronous reads, and on Android's shared storage (FUSE) a cold read stalls a frame
+    // for 0.2-1 s (issues #26, #28). Archives above 64 MiB are left alone (memory on 6 GB phones). sds_readahead = 0: off.
+    static const bool readahead = SettingInt("sds_readahead", 1) != 0;
+    if (readahead && fd >= 0 && flags == O_RDONLY && host.size() > 4 &&
+        strcasecmp(host.c_str() + host.size() - 4, ".sds") == 0) {
+        struct stat st{};
+        if (fstat(fd, &st) == 0 && st.st_size <= (64 << 20)) posix_fadvise(fd, 0, 0, POSIX_FADV_WILLNEED);
+    }
     static const bool trace = getenv("MAFIA2RE_TRACE_FILES") != nullptr || SettingInt("trace_files", 0) != 0;
     if (trace) {
         Log("CreateFileA(%s, %x, disp %u) -> %s", name, access, disposition, fd < 0 ? strerror(errno) : "ok");

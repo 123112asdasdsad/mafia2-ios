@@ -1,4 +1,7 @@
 #include <time.h>
+#ifdef __ANDROID__
+#include <sys/sysinfo.h>
+#endif
 #include <sys/stat.h>
 // D3D9 for the native host: the engine's COM calls are forwarded to DXVK (D3D9 on Vulkan, built natively).
 //
@@ -575,6 +578,17 @@ TexAdapt PlanTexture(UINT w, UINT h, UINT levels, DWORD usage, D3DFORMAT format)
     if (g_skip_mips < 0) {
 #ifdef __ANDROID__
         g_skip_mips = SettingInt("texture_skip_mips", 2);  // Mali decodes DXT: memory, not quality, decides here
+        // Full textures decoded from DXT (4x the memory) ran a 6 GB phone out of memory before the menu (884 MiB of top
+        // levels, issue #10): below ~7.5 GB of RAM "Full" becomes "Medium".
+        if (g_skip_mips == 0 && g_decode_dxt) {
+            struct sysinfo si{};
+            const uint64_t ram = sysinfo(&si) == 0 ? uint64_t(si.totalram) * si.mem_unit : 0;
+            if (ram && ram < 7500ull << 20) {
+                g_skip_mips = 1;
+                Log("textures: full textures need about 8 GB with DXT decoding; %llu MB here, using medium",
+                    (unsigned long long)(ram >> 20));
+            }
+        }
 #else
         g_skip_mips = SettingInt("texture_skip_mips", 0);
 #endif
