@@ -111,7 +111,8 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         new Button("КАРТА", "map", KeyEvent.KEYCODE_M, 0, true, 136, false, 34, 17, FOOT | CAR),
         new Button("ОРУЖИЕ", "weapon", 0, 0, true, 180, false, 34, 17, FOOT | CAR),
         new Button("ЕЩЁ", "more", 0, 0, true, 224, false, 34, 17, FOOT),
-        new Button("КАМЕРА", "txt", 0, MOUSE_MIDDLE, true, 224, false, 78, 17, MORE),  // centre the camera behind Vito
+        new Button("ГРАНАТА", "grenade", KeyEvent.KEYCODE_1, 0, true, 224, false, 78, 17, MORE),  // the first mission needs it
+        new Button("КАМЕРА", "txt", 0, MOUSE_MIDDLE, true, 92, false, 78, 17, MORE),  // centre the camera behind Vito
         new Button("ПРИСЕД", "crouch", KeyEvent.KEYCODE_C, 0, true, 180, false, 78, 17, MORE),
         new Button("БЕГ", "run", KeyEvent.KEYCODE_SHIFT_LEFT, 0, true, 136, false, 78, 17, MORE),
         // on foot
@@ -127,7 +128,9 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         new Button("РУЧНИК", "brake", KeyEvent.KEYCODE_SPACE, 0, true, 136, true, 136, 24, CAR),
         new Button("ВЫЙТИ", "exit", KeyEvent.KEYCODE_F, 0, true, 62, true, 162, 20, CAR),
         new Button("СИГНАЛ", "horn", KeyEvent.KEYCODE_E, 0, true, 240, true, 104, 17, CAR),
-        new Button("ЛИМИТ", "limiter", KeyEvent.KEYCODE_L, 0, true, 182, true, 200, 17, CAR),
+        new Button("ЛИМИТ", "limiter", KeyEvent.KEYCODE_L, 0, true, 312, false, 34, 17, CAR),
+        new Button("ГАЗ", "txt", KeyEvent.KEYCODE_W, 0, true, 182, true, 200, 24, CAR),  // pedals besides the stick
+        new Button("ТОРМОЗ", "txt", KeyEvent.KEYCODE_S, 0, true, 96, true, 236, 20, CAR),
         new Button("КАМЕРА", "txt", 0, MOUSE_MIDDLE, true, 224, false, 34, 17, CAR),  // switch the driving camera
         new Button("РАДИО", "txt", KeyEvent.KEYCODE_PERIOD, 0, true, 268, false, 34, 17, CAR),  // next station
         new Button("НАЗАД", "txt", KeyEvent.KEYCODE_SHIFT_LEFT, 0, true, 240, true, 32, 17, CAR),  // look back (hold)
@@ -198,9 +201,10 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         new Setting("Язык игры", "game_lang", new String[] {"Русский", "English"}, new int[] {0, 1}, true),
         new Setting("Прицел", "ui_aim_toggle", new String[] {"Удержание", "Переключение"}, new int[] {0, 1}, false),
         new Setting("Гироскоп", "ui_gyro", new String[] {"Выкл", "При прицеливании", "Всегда"}, new int[] {0, 1, 2}, false),
+        new Setting("Экран", "screen_fill", new String[] {"16:9", "Растянуть"}, new int[] {0, 1}, true),
         new Setting("Ткань", "cloth_iterations", new String[] {"Авто", "Высокая", "Средняя", "Низкая"}, new int[] {-1, 0, 3, 2}, true),
     };
-    private static final int[] DEFAULTS = {0, 2, 0, 0, 2, 1, 1, 0, 0, 1, 2, 0, 0, -1, 1, 1, 0, 0};  // -1: from the phone's language
+    private static final int[] DEFAULTS = {0, 2, 0, 0, 2, 1, 1, 0, 0, 1, 2, 0, 0, -1, 1, 1, 0, 0, 0};  // -1: from the phone's language
     private static final int LANG = 13, AIM_TOGGLE = 15, GYRO = 16;
     // Aim as a switch (setting "Прицел"): one tap holds the right mouse button, the next releases it, so the camera
     // and fire can be used with the other fingers.
@@ -262,7 +266,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             "Вибрация", "Vibration", "Показывать FPS", "Show FPS", "Скрывать с геймпадом", "Hide with a gamepad",
             "Бег от края стика", "Run at the stick's edge", "Скорость камеры", "Camera speed",
             "Инверсия Y", "Invert Y", "Графика игры", "Game graphics", "Низкая", "Low", "Средняя", "Medium",
-            "Высокая", "High", "Язык", "Language", "Прицел", "Aim", "Гироскоп", "Gyro aim", "Ткань", "Cloth physics", "Авто", "Auto", "Высокая", "High", "При прицеливании", "While aiming", "Всегда", "Always", "Удержание", "Hold", "Переключение", "Toggle", "Озвучка", "Voice", "Язык игры", "Game language", "Русская", "Russian", "Английская", "English",
+            "Высокая", "High", "Язык", "Language", "Прицел", "Aim", "Гироскоп", "Gyro aim", "Экран", "Screen", "Растянуть", "Stretch", "ГАЗ", "GAS", "ТОРМОЗ", "BRAKE", "Ткань", "Cloth physics", "Авто", "Auto", "Высокая", "High", "При прицеливании", "While aiming", "Всегда", "Always", "Удержание", "Hold", "Переключение", "Toggle", "Озвучка", "Voice", "Язык игры", "Game language", "Русская", "Russian", "Английская", "English",
             "НАСТРОЙКИ", "SETTINGS", "РАСКЛАДКА", "LAYOUT", "ЗАКРЫТЬ", "CLOSE", "ПЕРЕЗАПУСК", "RESTART",
             "* после перезапуска", "* applies after restart", "СБРОС", "RESET", "ГОТОВО", "DONE", "СТИК", "STICK",
             "Перетаскивайте кнопки и стик, нажмите на кнопку, чтобы изменить её размер",
