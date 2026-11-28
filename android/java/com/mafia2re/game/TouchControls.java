@@ -201,14 +201,15 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         new Setting("Язык игры", "game_lang", new String[] {"Русский", "English"}, new int[] {0, 1}, true),
         new Setting("Прицел", "ui_aim_toggle", new String[] {"Удержание", "Переключение"}, new int[] {0, 1}, false),
         new Setting("Гироскоп", "ui_gyro", new String[] {"Выкл", "При прицеливании", "Всегда"}, new int[] {0, 1, 2}, false),
+        new Setting("Подписи кнопок", "ui_labels", new String[] {"Выкл", "Вкл"}, new int[] {0, 1}, false),
         new Setting("Экран", "screen_fill", new String[] {"16:9", "Растянуть"}, new int[] {0, 1}, true),
         new Setting("Ткань", "cloth_iterations", new String[] {"Авто", "Высокая", "Средняя", "Низкая"}, new int[] {-1, 0, 3, 2}, true),
     };
-    private static final int[] DEFAULTS = {0, 2, 0, 0, 2, 1, 1, 0, 0, 1, 2, 0, 0, -1, 1, 1, 0, 0, 0};  // -1: from the phone's language
-    private static final int LANG = 13, AIM_TOGGLE = 15, GYRO = 16;
+    private static final int[] DEFAULTS = {0, 2, 0, 0, 2, 1, 1, 0, 0, 1, 2, 0, 0, -1, 1, 1, 0, 1, 0, 0};  // -1: from the phone's language
+    private static final int LANG = 13, AIM_TOGGLE = 15, GYRO = 16, LABELS = 17;
     // Aim as a switch (setting "Прицел"): one tap holds the right mouse button, the next releases it, so the camera
     // and fire can be used with the other fingers.
-    private boolean aimToggle, aimLatched;
+    private boolean aimToggle, aimLatched, showLabels = true;
 
     // Gyro aim (setting "Гироскоп": off / while aiming / always): the phone's turn rate moves the camera like a drag,
     // through the same camera speed and invert Y. The sensor runs only while the controls are on screen and it is on.
@@ -266,7 +267,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             "Вибрация", "Vibration", "Показывать FPS", "Show FPS", "Скрывать с геймпадом", "Hide with a gamepad",
             "Бег от края стика", "Run at the stick's edge", "Скорость камеры", "Camera speed",
             "Инверсия Y", "Invert Y", "Графика игры", "Game graphics", "Низкая", "Low", "Средняя", "Medium",
-            "Высокая", "High", "Язык", "Language", "Прицел", "Aim", "Гироскоп", "Gyro aim", "Экран", "Screen", "Растянуть", "Stretch", "ГАЗ", "GAS", "ТОРМОЗ", "BRAKE", "Ткань", "Cloth physics", "Авто", "Auto", "Высокая", "High", "При прицеливании", "While aiming", "Всегда", "Always", "Удержание", "Hold", "Переключение", "Toggle", "Озвучка", "Voice", "Язык игры", "Game language", "Русская", "Russian", "Английская", "English",
+            "Высокая", "High", "Язык", "Language", "Прицел", "Aim", "Гироскоп", "Gyro aim", "Подписи кнопок", "Button labels", "Экран", "Screen", "Растянуть", "Stretch", "ГАЗ", "GAS", "ТОРМОЗ", "BRAKE", "Ткань", "Cloth physics", "Авто", "Auto", "Высокая", "High", "При прицеливании", "While aiming", "Всегда", "Always", "Удержание", "Hold", "Переключение", "Toggle", "Озвучка", "Voice", "Язык игры", "Game language", "Русская", "Russian", "Английская", "English",
             "НАСТРОЙКИ", "SETTINGS", "РАСКЛАДКА", "LAYOUT", "ЗАКРЫТЬ", "CLOSE", "ПЕРЕЗАПУСК", "RESTART",
             "* после перезапуска", "* applies after restart", "СБРОС", "RESET", "ГОТОВО", "DONE", "СТИК", "STICK",
             "Перетаскивайте кнопки и стик, нажмите на кнопку, чтобы изменить её размер",
@@ -442,6 +443,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         english = settings[LANG].value() == 1;
         aimToggle = settings[AIM_TOGGLE].value() == 1;
         gyroMode = settings[GYRO].value();
+        showLabels = settings[LABELS].value() == 1;
         updateGyro();
         layoutButtons(getWidth(), getHeight());
     }
@@ -1032,6 +1034,20 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             text.setTextAlign(oldAlign);
         } else {
             drawIcon(c, b.icon, bx, by, b.r * 0.46f, down ? 0xffffffff : 0xfff5e6c0);
+            if (showLabels) {  // the button's name under it, for players who don't know the icons yet (issue #20)
+                float old = text.getTextSize();
+                int oldColor = text.getColor();
+                Paint.Align oldAlign = text.getTextAlign();
+                text.setTextAlign(Paint.Align.CENTER);
+                text.setTextSize(Math.max(8 * density, b.r * 0.34f));
+                text.setColor(alpha(0xfff5e6c0, 0.9f));
+                text.setShadowLayer(2 * density, 0, 0, 0xff000000);
+                c.drawText(tr(b.label), bx, by + b.r + text.getTextSize(), text);
+                text.clearShadowLayer();
+                text.setTextSize(old);
+                text.setColor(oldColor);
+                text.setTextAlign(oldAlign);
+            }
         }
     }
 
