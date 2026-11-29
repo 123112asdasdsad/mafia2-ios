@@ -204,15 +204,30 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         new Setting("Подписи кнопок", "ui_labels", new String[] {"Выкл", "Вкл"}, new int[] {0, 1}, false),
         new Setting("Экран", "screen_fill", new String[] {"16:9", "Растянуть"}, new int[] {0, 1}, true),
         new Setting("Ткань", "cloth_iterations", new String[] {"Авто", "Высокая", "Средняя", "Низкая"}, new int[] {-1, 0, 3, 2}, true),
+        new Setting("Захват мыши", "mouse_capture", new String[] {"Выкл", "Вкл"}, new int[] {0, 1}, false),
     };
-    private static final int[] DEFAULTS = {0, 2, 0, 0, 2, 1, 1, 0, 0, 1, 2, 0, 0, -1, 1, 1, 0, 1, 0, 0};  // -1: from the phone's language
-    private static final int LANG = 13, AIM_TOGGLE = 15, GYRO = 16, LABELS = 17;
+    private static final int[] DEFAULTS = {0, 2, 0, 0, 2, 1, 1, 0, 0, 1, 2, 0, 0, -1, 1, 1, 0, 1, 0, 0, 0};  // -1: from the phone's language
+    private static final int LANG = 13, AIM_TOGGLE = 15, GYRO = 16, LABELS = 17, MOUSE_CAPTURE = 20;
     // Aim as a switch (setting "Прицел"): one tap holds the right mouse button, the next releases it, so the camera
     // and fire can be used with the other fingers.
     private boolean aimToggle, aimLatched, showLabels = true;
 
     // Gyro aim (setting "Гироскоп": off / while aiming / always): the phone's turn rate moves the camera like a drag,
     // through the same camera speed and invert Y. The sensor runs only while the controls are on screen and it is on.
+    // Mouse capture (#40): a USB/Bluetooth mouse turns the camera freely instead of stopping at the screen edge, with
+    // Android's own cursor hidden. Pointer capture ends when the window loses focus, so it is asked again on focus.
+    private boolean mouseCapture;
+
+    private void updateMouseCapture(boolean focus) {
+        org.libsdl.app.SDLActivity.setRelativeMouseEnabled(mouseCapture && focus);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        updateMouseCapture(hasFocus);
+    }
+
     private int gyroMode;
     private boolean gyroOn;
     private long gyroLast;
@@ -267,7 +282,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             "Вибрация", "Vibration", "Показывать FPS", "Show FPS", "Скрывать с геймпадом", "Hide with a gamepad",
             "Бег от края стика", "Run at the stick's edge", "Скорость камеры", "Camera speed",
             "Инверсия Y", "Invert Y", "Графика игры", "Game graphics", "Низкая", "Low", "Средняя", "Medium",
-            "Высокая", "High", "Язык", "Language", "Прицел", "Aim", "Гироскоп", "Gyro aim", "Подписи кнопок", "Button labels", "Экран", "Screen", "Растянуть", "Stretch", "ГАЗ", "GAS", "ТОРМОЗ", "BRAKE", "Ткань", "Cloth physics", "Авто", "Auto", "Высокая", "High", "При прицеливании", "While aiming", "Всегда", "Always", "Удержание", "Hold", "Переключение", "Toggle", "Озвучка", "Voice", "Язык игры", "Game language", "Русская", "Russian", "Английская", "English",
+            "Высокая", "High", "Язык", "Language", "Прицел", "Aim", "Гироскоп", "Gyro aim", "Подписи кнопок", "Button labels", "Захват мыши", "Mouse capture", "Экран", "Screen", "Растянуть", "Stretch", "ГАЗ", "GAS", "ТОРМОЗ", "BRAKE", "Ткань", "Cloth physics", "Авто", "Auto", "Высокая", "High", "При прицеливании", "While aiming", "Всегда", "Always", "Удержание", "Hold", "Переключение", "Toggle", "Озвучка", "Voice", "Язык игры", "Game language", "Русская", "Russian", "Английская", "English",
             "НАСТРОЙКИ", "SETTINGS", "РАСКЛАДКА", "LAYOUT", "ЗАКРЫТЬ", "CLOSE", "ПЕРЕЗАПУСК", "RESTART",
             "* после перезапуска", "* applies after restart", "СБРОС", "RESET", "ГОТОВО", "DONE", "СТИК", "STICK",
             "Перетаскивайте кнопки и стик, нажмите на кнопку, чтобы изменить её размер",
@@ -393,6 +408,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             // let go of what the new situation does not show; the stick and the camera stay held
             for (Button b : buttons) if (b.pointer >= 0 && !visible(b)) release(b);
             if (!gameMode && stickPointer >= 0) releaseStick();
+            if (inCar && stickRun) setRun(false, runButtonHeld);  // the rim's Shift held when getting in would look back
         }
         return context() != before || was != movieHidden();
     }
@@ -444,6 +460,8 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         aimToggle = settings[AIM_TOGGLE].value() == 1;
         gyroMode = settings[GYRO].value();
         showLabels = settings[LABELS].value() == 1;
+        mouseCapture = settings[MOUSE_CAPTURE].value() == 1;
+        updateMouseCapture(hasWindowFocus());
         updateGyro();
         layoutButtons(getWidth(), getHeight());
     }
@@ -665,8 +683,8 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                 key(DIR_KEYS[i], want[i]);
             }
         }
-        // Pushed to the rim (with hysteresis): sprint, as with Shift held.
-        boolean run = autoRun && stickPointer >= 0 && len > stickR * (stickRun ? 0.85f : 0.95f);
+        // Pushed to the rim (with hysteresis): sprint, as with Shift held. Not in a car: Shift looks back there (#41).
+        boolean run = autoRun && !inCar && stickPointer >= 0 && len > stickR * (stickRun ? 0.85f : 0.95f);
         if (run != stickRun) setRun(run, runButtonHeld);
     }
 
