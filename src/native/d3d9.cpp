@@ -14,6 +14,7 @@
 #include <d3d9.h>
 
 #include <unistd.h>
+#include <dirent.h>
 #ifdef __ANDROID__
 #include <jni.h>
 #endif
@@ -364,11 +365,22 @@ std::atomic<uint64_t> g_shadow_bytes{0}, g_shadow_calls{0}, g_shadow_ns{0};  // 
 // The copies run without g_mutex: a texture level of 4 MB copied by the engine's streaming thread must not hold up
 // the render thread, whose buffer locks take the same mutex. A shadow belongs to one subresource, which the engine
 // locks from one thread at a time and does not release while locked, so the fields read under the lock stay valid.
+// Render thread wall time (ns) in present / pacing, query GetData and lock copies, read by Present.
+// Plain statics, not thread_local (emutls on Android API < 29 costs a call per access): D3D9 calls come from the render thread.
+static uint64_t t_present_ns = 0, t_getdata_ns = 0, t_lock_ns = 0;
+struct NsTimer {
+    uint64_t& sum;
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    explicit NsTimer(uint64_t& s) : sum(s) {}
+    ~NsTimer() { sum += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()); }
+};
 void ShadowCopy(void* dst, const void* src, uint32_t size) {
     auto t0 = std::chrono::steady_clock::now();
     memcpy(dst, src, size);
     g_hitch_copied.fetch_add(size, std::memory_order_relaxed);
-    g_shadow_ns += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+    const uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+    t_lock_ns += ns;
+    g_shadow_ns += ns;
     g_shadow_bytes += size;
 }
 uint32_t ShadowLock(void* object, uint32_t sub, void* host, uint32_t size, DWORD flags, uint32_t reach = 0) {
@@ -1219,6 +1231,7 @@ void QueryIssued(IDirect3DQuery9* q, uint32_t flags) {
     g_queries[q].faked = g_rt_is_occlusion && SkipOcclusionPass();
 }
 M(IDirect3DQuery9, GetData) {
+    NsTimer getdata_timer(t_getdata_ns);
     static thread_local uint32_t misses = 0;
 #ifdef __ANDROID__
     static const bool nowait = SettingInt("query_nowait", 1) != 0;
@@ -1308,6 +1321,46 @@ M(IDirect3DQuery9, GetData) {
     Return(c, uint32_t(r), 4);
 }
 
+// Top 5 thread names by CPU since the last call (same-named threads grouped), from /proc/self/task/*/stat.
+void LogCpuByThread(double secs) {
+    static std::map<int, uint64_t> prev;
+    static const double tck = double(sysconf(_SC_CLK_TCK));
+    struct G { int n = 0; uint64_t ticks = 0; };
+    std::map<std::string, G> groups;
+    if (DIR* d = opendir("/proc/self/task")) {
+        while (dirent* e = readdir(d)) {
+            const int tid = atoi(e->d_name);
+            if (tid <= 0) continue;
+            char path[64], buf[512];
+            snprintf(path, sizeof path, "/proc/self/task/%d/stat", tid);
+            FILE* f = fopen(path, "r");
+            if (!f) continue;
+            size_t len = fread(buf, 1, sizeof buf - 1, f);
+            fclose(f);
+            buf[len] = 0;
+            char* lp = strchr(buf, '(');
+            char* rp = strrchr(buf, ')');
+            if (!lp || !rp) continue;
+            unsigned long ut = 0, st = 0;  // stat fields 14 and 15
+            if (sscanf(rp + 2, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu", &ut, &st) != 2) continue;
+            const uint64_t t = ut + st;
+            G& g = groups[std::string(lp + 1, rp)];
+            ++g.n;
+            g.ticks += t - prev[tid];
+            prev[tid] = t;
+        }
+        closedir(d);
+    }
+    std::vector<std::pair<std::string, G>> v(groups.begin(), groups.end());
+    std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.second.ticks > b.second.ticks; });
+    std::string out;
+    for (size_t i = 0; i < v.size() && i < 5; ++i) {
+        char b[96];
+        snprintf(b, sizeof b, "%s%s x%d %.2f", i ? ", " : "", v[i].first.c_str(), v[i].second.n, double(v[i].second.ticks) / tck / secs);
+        out += b;
+    }
+    Log("perf: cpu by thread (cores): %s", out.c_str());
+}
 void RtLog();
 void ApiLog(uint64_t frame);
 void GpuFrame(IDirect3DDevice9* dev, uint64_t frame);
@@ -1341,7 +1394,7 @@ M(IDirect3DDevice9, Present) {
         static auto next = std::chrono::steady_clock::now();
         if (limit > 0) {
             auto now = std::chrono::steady_clock::now();
-            if (now < next) std::this_thread::sleep_until(next);
+            if (now < next) { NsTimer pace(t_present_ns); std::this_thread::sleep_until(next); }
             next = std::max(now, next) + std::chrono::microseconds(1000000 / limit);
         }
     }
@@ -1374,6 +1427,12 @@ M(IDirect3DDevice9, Present) {
         if (frame_ms > 100) ++slow;
         if (frame_ms > 500) Log("perf: stall %.0f ms at frame %llu", frame_ms, (unsigned long long)frame);
         AutoplayFrame(frame_ms);
+        // Where the render thread's frame went: Present (the previous one) and pacing, query GetData, lock copies.
+        static uint64_t l_pr = 0, l_gd = 0, l_lk = 0;
+        static double w_pr = 0, w_gd = 0, w_lk = 0, w_ms = 0;
+        const double sp_pr = double(t_present_ns - l_pr) / 1e6, sp_gd = double(t_getdata_ns - l_gd) / 1e6, sp_lk = double(t_lock_ns - l_lk) / 1e6;
+        l_pr = t_present_ns; l_gd = t_getdata_ns; l_lk = t_lock_ns;
+        w_pr += sp_pr; w_gd += sp_gd; w_lk += sp_lk; w_ms += frame_ms;
         {   // per-frame deltas; a frame over 50 ms gets a line (at most 20 per 10 s)
             static uint32_t last_sh = 0, last_tex = 0, hitch_lines = 0;
             static uint64_t last_copied = 0, last_read = 0;
@@ -1388,9 +1447,10 @@ M(IDirect3DDevice9, Present) {
             last_cpu_ms = cpu_ms;
             if (frame_ms > 50 && frame > 300 && hitch_lines < 20) {
                 ++hitch_lines;
-                Log("perf: hitch %.0f ms at frame %llu: %u draws (%u in shadow maps), %u shaders, %u textures created, %llu KB copied, %llu KB read, render thread CPU %.0f ms",
+                Log("perf: hitch %.0f ms at frame %llu: %u draws (%u in shadow maps), %u shaders, %u textures created, %llu KB copied, %llu KB read, render thread CPU %.0f ms; present wait %.1f + getdata %.1f + locks %.1f + other %.1f ms",
                     frame_ms, (unsigned long long)frame, g_frame_draws, g_frame_shadow_draws, sh - last_sh, tex - last_tex,
-                    (unsigned long long)((copied - last_copied) >> 10), (unsigned long long)((rd - last_read) >> 10), frame_cpu);
+                    (unsigned long long)((copied - last_copied) >> 10), (unsigned long long)((rd - last_read) >> 10), frame_cpu,
+                    sp_pr, sp_gd, sp_lk, frame_ms - sp_pr - sp_gd - sp_lk);
             }
             if (secs >= 10.0) hitch_lines = 0;
             last_sh = sh; last_tex = tex; last_copied = copied; last_read = rd;
@@ -1418,6 +1478,13 @@ M(IDirect3DDevice9, Present) {
             Log("perf: render thread %.1f ms of CPU a frame (%.0f%% busy), all threads %.1f ms a frame (%.2f cores)",
                 (thread_s - last_thread) * 1000.0 / frames, 100.0 * (thread_s - last_thread) / secs,
                 (proc_s - last_proc) * 1000.0 / frames, (proc_s - last_proc) / secs);
+            {
+                const double n = frames;
+                Log("perf: render frame %.1f ms = present wait %.1f + getdata %.1f + locks %.1f + other %.1f", w_ms / n, w_pr / n, w_gd / n, w_lk / n,
+                    (w_ms - w_pr - w_gd - w_lk) / n);
+                w_pr = w_gd = w_lk = w_ms = 0;
+            }
+            LogCpuByThread(secs);
             last_thread = thread_s;
             last_proc = proc_s;
             Log("perf: frame %llu, %.1f fps, lock copies %llu MB in %llu locks, %llu ms, occlusion not ready %u, cube-face draws dropped %u, shadow draws dropped %u", (unsigned long long)frame, double(frame - last_frame) / secs,
@@ -1441,7 +1508,11 @@ M(IDirect3DDevice9, Present) {
         bars = {bx, by, bx + bw, by + bh};
         dst = &bars;
     }
-    HRESULT hr = GuardedPresent([&] { return dev->Present(Ptr<RECT>(Arg(c, 1)), dst, nullptr, nullptr); });
+    HRESULT hr;
+    {
+        NsTimer present_timer(t_present_ns);
+        hr = GuardedPresent([&] { return dev->Present(Ptr<RECT>(Arg(c, 1)), dst, nullptr, nullptr); });
+    }
     Return(c, uint32_t(hr), 5);
 }
 // Sampler state passes through; the first 200000 calls are tallied once to log the filtering the engine asks for
