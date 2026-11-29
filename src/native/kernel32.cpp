@@ -962,7 +962,20 @@ K(CreateMutexA) {
     if (Arg(c, 1)) m->Acquire(CurrentTid());
     Return(c, NewHandle(m), 3);
 }
+// Diagnosis for the rare ~1-2 s frame stalls: a wait that blocked over 700 ms is logged with the guest return address.
+struct SlowWaitLog {
+    SlowWaitLog(Ctx* c, uint32_t ms) : c_(c), ms_(ms), t0_(std::chrono::steady_clock::now()), ret_(R32(c->esp)) {}
+    void Done(uint32_t result) {
+        static std::atomic<uint32_t> lines{0};
+        long took = long(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0_).count());
+        // Not INFINITE waits: idle worker threads block that way all the time and would use up the 40 lines.
+        if (ms_ != 0xffffffffu && took > 700 && lines.fetch_add(1) < 40)
+            Log("wait: blocked %ld ms (timeout %u ms) at guest %08x, result %#x, thread %u", took, ms_, ret_, result, CurrentTid());
+    }
+    Ctx* c_; uint32_t ms_; std::chrono::steady_clock::time_point t0_; uint32_t ret_;
+};
 K(WaitForSingleObject) {
+    SlowWaitLog slow(c, Arg(c, 1));
     KObject* o = HandleObject(Arg(c, 0));
     if (!o) {
         SetLastError(ERROR_INVALID_HANDLE);
@@ -973,6 +986,8 @@ K(WaitForSingleObject) {
     std::unique_lock<std::mutex> lock(g_kernel_mutex);
     bool ok = WaitKernel(lock, Arg(c, 1), &o, 1, [&] { return o->Signaled(tid); });
     if (ok) o->Acquire(tid);
+    lock.unlock();
+    slow.Done(ok ? 0 : 0x102);
     Return(c, ok ? 0 : 0x102, 2);  // WAIT_OBJECT_0 / WAIT_TIMEOUT
 }
 uint32_t WaitMultiple(uint32_t n, uint32_t handles, bool all, uint32_t ms) {
@@ -1000,7 +1015,12 @@ uint32_t WaitMultiple(uint32_t n, uint32_t handles, bool all, uint32_t ms) {
     });
     return which;
 }
-K(WaitForMultipleObjects) { Return(c, WaitMultiple(Arg(c, 0), Arg(c, 1), Arg(c, 2) != 0, Arg(c, 3)), 4); }
+K(WaitForMultipleObjects) {
+    SlowWaitLog slow(c, Arg(c, 3));
+    uint32_t r = WaitMultiple(Arg(c, 0), Arg(c, 1), Arg(c, 2) != 0, Arg(c, 3));
+    slow.Done(r);
+    Return(c, r, 4);
+}
 
 // ---- APCs (QueueUserAPC): run by the target thread in its next alertable wait (SleepEx, WaitFor*Ex), which
 // waits in short slices so that a newly queued APC is noticed ----
