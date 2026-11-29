@@ -45,7 +45,11 @@ SDL_GameController* Pad(uint32_t index) {
             }
             if (used) continue;
             g_pads[index] = SDL_GameControllerOpen(j);
-            if (g_pads[index]) Log("xinput: pad %u = %s", index, SDL_GameControllerName(g_pads[index]));
+            if (g_pads[index]) {  // the mapping shows which Android axes SDL reads as each stick and trigger (#34)
+                char* m = SDL_GameControllerMapping(g_pads[index]);
+                Log("xinput: pad %u = %s (%s)", index, SDL_GameControllerName(g_pads[index]), m ? m : "no mapping");
+                SDL_free(m);
+            }
             break;
         }
     }

@@ -278,8 +278,10 @@ void SelectVulkanDriver() {
     // system memory (slower, but correct).
     // All Adreno 8xx: Mesa 26.2/26.3's GMEM path on them is young (reports of broken graphics on an Adreno 830).
     if (model.rfind("Adreno8", 0) == 0) {
-        setenv("TU_DEBUG", "sysmem,noubwc", 0);  // noubwc: full-screen noise on an Adreno 830 with compression on
-        Log("vulkan: %s: Turnip with TU_DEBUG=%s", model.c_str(), getenv("TU_DEBUG"));
+        // turnip_debug = 0 in mafia2re.ini: GMEM again (faster; fine on some 8xx such as an Adreno 840, #8).
+        std::string td = Setting("turnip_debug", "sysmem,noubwc");  // noubwc: full-screen noise on an Adreno 830 with compression on
+        if (td != "0") setenv("TU_DEBUG", td.c_str(), 0);
+        Log("vulkan: %s: Turnip with TU_DEBUG=%s", model.c_str(), getenv("TU_DEBUG") ? getenv("TU_DEBUG") : "(none)");
     }
     const char* libdir = getenv("MAFIA2RE_NATIVE_LIB_DIR");  // set by GameActivity: the APK's extracted libraries
     if (!libdir) {

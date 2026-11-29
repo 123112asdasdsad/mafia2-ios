@@ -338,6 +338,14 @@ int main(int argc, char** argv) {
     g_data_dir = base;
     setenv("DXVK_STATE_CACHE_PATH", base, 0);
     setenv("DXVK_LOG_PATH", base, 0);
+    // Turnip's disk cache: Android apps have no HOME, so without this Mesa compiles every pipeline again each run (#31:
+    // four DXVK shader threads busy inside libvulkan_freedreno the whole session).
+    static std::string mesa_cache;
+    if (const char* internal = SDL_AndroidGetInternalStoragePath()) {
+        mesa_cache = std::string(internal) + "/mesa_shader_cache";
+        setenv("MESA_SHADER_CACHE_DIR", mesa_cache.c_str(), 0);
+        setenv("MESA_SHADER_CACHE_MAX_SIZE", "1G", 0);
+    }
     if (!g_game_dir) {
         android_game = std::string(base) + "/game";
         g_game_dir = android_game.c_str();
