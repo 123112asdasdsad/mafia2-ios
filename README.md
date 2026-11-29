@@ -15,13 +15,19 @@ If you like the port, you can support me on Patreon: **[patreon.com/VinTeRuS](ht
 
 - The whole game runs: intro videos, menus, new game and saves, the story missions, the city, driving, shooting,
   cutscenes with subtitles, sound and music. The DLC episodes (Jimmy's Vendetta, Betrayal of Jimmy) start too.
-- Touch controls change with the situation (on foot, in a car, in menus) and hide during videos; gamepads work.
+- Touch controls change with the situation (on foot, in a car, in menus) and hide during videos, with gas/brake
+  buttons in a car and optional gyro aiming. Gamepads work (Xbox, PlayStation and other Android pads), and a
+  USB/Bluetooth mouse can turn the camera freely ("Mouse capture").
 - Settings (gear button): resolution, texture quality, FPS limit, game graphics preset, battery saver, button size
-  and opacity, vibration, camera speed, invert Y, aim hold/toggle, interface language, game language (English by default
+  and opacity, button labels, vibration, camera speed, invert Y, aim hold/toggle, gyro aim, screen 16:9 or stretched,
+  cloth physics, mouse capture, interface language, game language (English by default
   when the English text and speech, an English install's `pc/sds_en`, are there; Russian otherwise), voice (English speech with Russian text: the
   fan pack's `sds_ru` copied as `pc/sds_ru_en`). The DLC episodes keep the language of their own files.
-- Tested on a Pixel 6 (Mali-G78) only.
-- Known problems: heavy scenes (the city at night, big fights) drop frames; no multiplayer yet.
+- Developed on a Pixel 6 (Mali-G78); players run it on many Adreno and Mali phones. On Adreno the bundled Turnip
+  driver (Mesa) is used; old Mali drivers (1.3.219, e.g. Mali-G57/G68/G715) get workarounds for their texture bugs.
+- Needs Vulkan 1.3: Mali GPUs whose driver only has Vulkan 1.1 can't run it.
+- Known problems: heavy scenes (the city at night, big fights) drop frames; rare 1-2 s freezes on some Mali phones;
+  no multiplayer yet.
 
 ## Performance and weak phones
 
@@ -35,8 +41,18 @@ both the CPU and the GPU are at their limit.
 - **On weaker phones the game may run badly or not start at all.** Roughly: a phone slower than a Pixel 6 (older or
   mid-range chips, less than 8 GB of RAM) will likely be unplayable, and devices with 4-6 GB of RAM may crash from
   running out of memory. Lower the resolution, textures and the game graphics preset in the settings first.
-- Only one phone has been tested; other GPUs (Adreno, PowerVR, Xclipse) may show bugs or glitches no one has seen
-  yet. Reports with the phone model and the log (`files/mafia2-native.log`) are welcome.
+- Other GPUs (PowerVR, Xclipse) are untested and may show bugs no one has seen yet. Reports with the phone model and
+  the logs are welcome.
+
+### Options in `mafia2re.ini`
+
+Most settings are in the gear menu. A few more go into `Android/data/com.mafia2re.game/files/mafia2re.ini`:
+
+- `vulkan_driver = system`: on Adreno, the phone's own Vulkan driver instead of the bundled Turnip.
+- `turnip_debug = 0`: Adreno 8xx back to Turnip's faster GMEM mode (may show broken graphics on some 8xx);
+  `turnip_debug = noubwc`: if screen recordings or screenshots show garbage.
+- `city_density = N`: ambient cars around the player in percent (default by the graphics preset: 50/75/100).
+- `dxvk_config = dxvk.numCompilerThreads = 4`: fewer shader compiler threads.
 
 ## Installing
 
@@ -97,8 +113,10 @@ of it or use its code (the host, the recompiler, the Android app, any part of it
 - not sell builds or put them behind a paywall;
 - not add game files or code generated from the game to your fork or builds.
 
-Bundled Vulkan driver for Adreno 8xx: Turnip T30 by Mr_Purple_666 (https://github.com/MrPurple666/purple-turnip), a
-build of Mesa's Turnip driver (MIT license).
+DXVK: the Android fork of DXVK (zlib license) shared by my ports, https://github.com/VinTeRuS/dxvk.
+
+Bundled Vulkan drivers for Adreno: Mesa's Turnip (MIT license), and for Adreno 8xx Turnip T30 by Mr_Purple_666
+(https://github.com/MrPurple666/purple-turnip).
 
 ## Legal
 
