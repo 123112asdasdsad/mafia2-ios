@@ -277,12 +277,12 @@ void SelectVulkanDriver() {
     // patches in Mesa 26.3); GMEM rendering is reported broken on both in community Turnip builds, so they draw in
     // system memory (slower, but correct).
     // All Adreno 8xx: Mesa 26.2/26.3's GMEM path on them is young (reports of broken graphics on an Adreno 830).
-    if (model.rfind("Adreno8", 0) == 0) {
-        // turnip_debug = 0 in mafia2re.ini: GMEM again (faster; fine on some 8xx such as an Adreno 840, #8).
-        std::string td = Setting("turnip_debug", "sysmem,noubwc");  // noubwc: full-screen noise on an Adreno 830 with compression on
-        if (td != "0") setenv("TU_DEBUG", td.c_str(), 0);
-        Log("vulkan: %s: Turnip with TU_DEBUG=%s", model.c_str(), getenv("TU_DEBUG") ? getenv("TU_DEBUG") : "(none)");
-    }
+    // turnip_debug in mafia2re.ini, on any Adreno: 0 = none (8xx: GMEM again, faster; fine on an Adreno 840, #8);
+    // noubwc = no compression (screen recordings and screenshots of Turnip's frames showed garbage, #31; costs GPU).
+    const bool a8xx = model.rfind("Adreno8", 0) == 0;
+    std::string td = Setting("turnip_debug", a8xx ? "sysmem,noubwc" : "");  // 8xx noubwc: full-screen noise on an Adreno 830
+    if (!td.empty() && td != "0") setenv("TU_DEBUG", td.c_str(), 0);
+    if (getenv("TU_DEBUG")) Log("vulkan: %s: Turnip with TU_DEBUG=%s", model.c_str(), getenv("TU_DEBUG"));
     const char* libdir = getenv("MAFIA2RE_NATIVE_LIB_DIR");  // set by GameActivity: the APK's extracted libraries
     if (!libdir) {
         LogSystemDevice();

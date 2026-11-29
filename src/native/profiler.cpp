@@ -74,7 +74,10 @@ void Report() {
         // cpu_profile_busiest = 1: buckets from the busiest thread only (the game's frame thread)
         static const bool busiest = SettingInt("cpu_profile_busiest", 0) != 0;
         uint32_t only_tid = 0;
-        if (busiest) {
+        // cpu_profile_busiest = 2: buckets from the thread that calls Present (the render thread)
+        if (busiest && SettingInt("cpu_profile_busiest", 0) == 2) {
+            only_tid = native::g_render_tid.load(std::memory_order_relaxed);
+        } else if (busiest) {
             std::unordered_map<uint32_t, uint32_t> cnt;
             uint32_t best = 0;
             for (uint32_t k = head - n; k != head; ++k) {

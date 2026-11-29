@@ -131,12 +131,37 @@ uint32_t MainThread(uint32_t L) {
 }
 }  // namespace
 
+// Traffic density: the game's cap on moving ambient cars (0x1aa92ac, set by the city scripts through
+// game.traffic:SetNumCars) and on parked ones (0x1aa92b0, SetNumStaticCars) are globals read by the spawner. Setting
+// city_density (percent; default by game_detail: low 50, medium 75, high 100) scales them: whenever a script writes a
+// new value (not the one written here last) it is taken as the original and scaled again.
+static void ApplyCityDensity() {
+#ifdef __ANDROID__
+    const int detail = SettingInt("game_detail", 0);
+#else
+    const int detail = SettingInt("game_detail", -1);
+#endif
+    static const int kByDetail[3] = {50, 75, 100};
+    static const int pct = SettingInt("city_density", detail >= 0 && detail <= 2 ? kByDetail[detail] : 100);
+    if (pct >= 100) return;
+    static uint32_t s_orig[2], s_set[2];
+    for (int i = 0; i < 2; ++i) {
+        const uint32_t a = 0x1aa92acu + 4 * i, v = R32(a);
+        if (v == s_set[i]) continue;  // still our value (or 0 before the first script call)
+        s_orig[i] = v;
+        s_set[i] = v * uint32_t(pct < 0 ? 0 : pct) / 100;
+        W32(a, s_set[i]);
+        Log("city density %d%%: %s cars %u -> %u", pct, i ? "parked" : "moving", v, s_set[i]);
+    }
+}
+
 // The main thread's game tick: no Lua on the stack here, so a chunk can run on the main state.
 extern "C" void Hook_GameTick(Ctx* c) {
     t_tick_thread = true;
     uint64_t frame = g_frames.load(std::memory_order_relaxed);
     if (frame < g_next_check || t_inside) return;
     g_next_check = frame + 15;
+    ApplyCityDensity();
     // The game runs several Lua states from this thread in turn. Each main thread seen is a candidate once it has
     // existed ~10 s; the one whose chunk finds a player is used from then on, while it stays alive.
     struct Cand {

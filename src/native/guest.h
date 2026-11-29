@@ -12,6 +12,7 @@
 #include "runtime.h"
 
 namespace native {
+inline std::atomic<uint32_t> g_render_tid{0};  // the thread that calls Present (profiler.cpp)
 
 // ---- logging ----
 void Log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));

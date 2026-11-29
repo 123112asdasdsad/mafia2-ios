@@ -437,19 +437,36 @@ void WriteSystemTime(uint32_t out, const struct tm& t, int ms) {
 std::mutex g_cs_mutex;
 std::unordered_map<uint32_t, std::recursive_mutex*> g_cs;
 
+// Fast path: a slot number (1-based) in the guest struct's LockSemaphore field (+0x10, a handle only Windows itself
+// uses), checked against the slot's address, so a struct that was cleared or moved just takes the slow path again.
+// The per-thread unordered_map this replaces took ~2% of the game's main thread (thousands of calls a frame).
+struct CsSlot {
+    uint32_t va;
+    std::recursive_mutex* m;
+};
+constexpr uint32_t kCsSlots = 1u << 16;
+CsSlot g_cs_slots[kCsSlots];
+uint32_t g_cs_used = 0;  // under g_cs_mutex
+
 std::recursive_mutex* CriticalSectionSlow(uint32_t cs) {
     std::lock_guard<std::mutex> lock(g_cs_mutex);
     auto& m = g_cs[cs];
     if (!m) m = new std::recursive_mutex();
+    if (cs & 3) return m;  // some structs are not 4-byte aligned: arm64 atomics fault on those (SIGBUS); no slot
+    uint32_t* field = Ptr<uint32_t>(cs + 16);
+    const uint32_t have = __atomic_load_n(field, __ATOMIC_RELAXED);
+    if (!(have && have <= g_cs_used && g_cs_slots[have - 1].va == cs) && g_cs_used < kCsSlots) {
+        g_cs_slots[g_cs_used] = {cs, m};
+        __atomic_store_n(field, ++g_cs_used, __ATOMIC_RELEASE);  // the slot is written before its number is seen
+    }
     return m;
 }
 
-// The mapping never changes (DeleteCriticalSection keeps the mutex), so each thread caches its lookups.
 std::recursive_mutex* CriticalSection(uint32_t cs) {
-    thread_local std::unordered_map<uint32_t, std::recursive_mutex*> cache;
-    auto& m = cache[cs];
-    if (!m) m = CriticalSectionSlow(cs);
-    return m;
+    if (__builtin_expect(cs & 3, 0)) return CriticalSectionSlow(cs);
+    const uint32_t slot = __atomic_load_n(Ptr<uint32_t>(cs + 16), __ATOMIC_ACQUIRE);
+    if (__builtin_expect(slot - 1 < kCsSlots, 1) && g_cs_slots[slot - 1].va == cs) return g_cs_slots[slot - 1].m;
+    return CriticalSectionSlow(cs);
 }
 
 // ---- TLS ----
