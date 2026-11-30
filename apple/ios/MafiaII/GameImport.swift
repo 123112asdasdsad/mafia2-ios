@@ -109,7 +109,27 @@ final class GameImportController: UIViewController, UIDocumentPickerDelegate {
     }
 
     /// Copies the folder's contents (pc/, edit/, physx/...) into the game folder, file by file, with progress.
+    /// Picking the app's own game folder (it shows in the Files app) copies nothing: the files are already there. A file
+    /// already present is replaced only after its new copy is complete, so a failed copy never loses the old one.
     private static func copyTree(from src: URL, to dst: URL, progress: @escaping (Double) -> Void) -> String? {
+        let fm = FileManager.default
+        let srcPath = src.resolvingSymlinksInPath().standardizedFileURL.path
+        let dstPath = dst.resolvingSymlinksInPath().standardizedFileURL.path
+        if srcPath == dstPath || srcPath.hasPrefix(dstPath + "/") || dstPath.hasPrefix(srcPath + "/") {
+            progress(1)
+            return nil
+        }
+        // Files from a file provider (iCloud Drive, a USB drive) are made available through a coordinated read.
+        var coordinated: String?
+        var failure: String?
+        NSFileCoordinator().coordinate(readingItemAt: src, options: [], error: nil) { url in
+            coordinated = url.path
+            failure = copyFiles(from: url, to: dst, progress: progress)
+        }
+        return coordinated == nil ? "cannot read \(src.lastPathComponent)" : failure
+    }
+
+    private static func copyFiles(from src: URL, to dst: URL, progress: @escaping (Double) -> Void) -> String? {
         let fm = FileManager.default
         guard let walk = fm.enumerator(at: src, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey]) else {
             return "cannot read \(src.path)"
@@ -127,8 +147,14 @@ final class GameImportController: UIViewController, UIDocumentPickerDelegate {
             let to = dst.appendingPathComponent(rel)
             do {
                 try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
-                if fm.fileExists(atPath: to.path) { try fm.removeItem(at: to) }
-                try fm.copyItem(at: url, to: to)
+                if fm.fileExists(atPath: to.path) {
+                    let tmp = to.deletingLastPathComponent().appendingPathComponent(".import-" + to.lastPathComponent)
+                    try? fm.removeItem(at: tmp)
+                    try fm.copyItem(at: url, to: tmp)
+                    _ = try fm.replaceItemAt(to, withItemAt: tmp)
+                } else {
+                    try fm.copyItem(at: url, to: to)
+                }
             } catch {
                 return "\(rel): \(error.localizedDescription)"
             }
