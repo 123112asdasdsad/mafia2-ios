@@ -35,7 +35,11 @@ uint32_t HeapSize(uint32_t addr);
 uint32_t HeapRealloc(uint32_t addr, uint32_t size);
 
 // Guest address <-> host pointer. The guest's NULL stays nullptr (host code tests optional arguments for null).
+#ifdef RECOMP_GUEST_BASE_DYNAMIC
+inline const uintptr_t& kGuestBase = RecompGuestBase;  // set by InitGuestMemory (iOS)
+#else
 constexpr uint64_t kGuestBase = RECOMP_GUEST_BASE;
+#endif
 template <typename T>
 inline T* Ptr(uint32_t a) { return a ? reinterpret_cast<T*>(static_cast<uintptr_t>(kGuestBase + a)) : nullptr; }
 inline char* Str(uint32_t a) { return Ptr<char>(a); }

@@ -11,7 +11,9 @@
 #include <string>
 #include <signal.h>
 #include <sys/time.h>
+#ifndef __APPLE__  // Darwin: ucontext_t comes with <signal.h>
 #include <ucontext.h>
+#endif
 #include <unistd.h>
 
 #include <algorithm>
@@ -41,7 +43,9 @@ uintptr_t g_base = 0;
 
 void OnProf(int, siginfo_t*, void* context) {
     auto* uc = static_cast<ucontext_t*>(context);
-#if defined(__aarch64__)
+#if defined(__APPLE__)
+    uintptr_t pc = M2_UC_PC(uc);
+#elif defined(__aarch64__)
     uintptr_t pc = uc->uc_mcontext.pc;
 #elif defined(__x86_64__)
     uintptr_t pc = uc->uc_mcontext.gregs[REG_RIP];
@@ -50,7 +54,11 @@ void OnProf(int, siginfo_t*, void* context) {
 #endif
 #if defined(__aarch64__)
     if (pc < g_base || pc >= g_end) {
+#ifdef __APPLE__
+        uintptr_t lr = M2_UC_LR(uc);
+#else
         uintptr_t lr = uc->uc_mcontext.regs[30];
+#endif
         if (lr >= g_base && lr < g_end) pc = lr | 1;  // bit 0: charged through the caller
     }
 #endif

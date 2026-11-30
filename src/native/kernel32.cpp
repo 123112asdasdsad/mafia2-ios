@@ -20,6 +20,7 @@
 #include <cwctype>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -742,6 +743,28 @@ K(FormatMessageA) {
 }
 
 // ---- threads ----
+// A detached host thread for a guest thread. Darwin gives secondary threads 512 KiB of stack (bionic/glibc: 1-8 MiB),
+// too little for the recompiled engine's deep call chains (Lua, PhysX, the loader), so Apple builds ask for 16 MiB.
+template <typename F>
+void SpawnGuestHostThread(F&& fn) {
+#ifdef __APPLE__
+    auto* heap_fn = new std::function<void()>(std::forward<F>(fn));
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, size_t(SettingInt("thread_stack_mib", 16)) << 20);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_t th;
+    int r = pthread_create(&th, &attr, [](void* p) -> void* {
+        std::unique_ptr<std::function<void()>> f(static_cast<std::function<void()>*>(p));
+        (*f)();
+        return nullptr;
+    }, heap_fn);
+    pthread_attr_destroy(&attr);
+    if (r != 0) Fatal("pthread_create: %s", strerror(r));
+#else
+    std::thread(std::forward<F>(fn)).detach();
+#endif
+}
 thread_local Thread* tl_thread = nullptr;  // the Thread object of the CreateThread'd host thread
 K(CreateThread) {
     uint32_t stack = Arg(c, 1), start = Arg(c, 2), param = Arg(c, 3), flags = Arg(c, 4), tid_out = Arg(c, 5);
@@ -750,7 +773,7 @@ K(CreateThread) {
     t->suspended = (flags & 4) != 0;  // CREATE_SUSPENDED
     uint32_t handle = NewHandle(t);
     std::atomic<uint32_t> id{0};
-    std::thread([t, stack, start, param, &id]() {
+    SpawnGuestHostThread([t, stack, start, param, &id]() {
         GuestThread* g = AttachThread(stack);
         tl_thread = t;
         t->host_tid = int(gettid());
@@ -765,7 +788,7 @@ K(CreateThread) {
         t->exit_code = code;
         t->done = true;
         t->Notify();
-    }).detach();
+    });
     while (!id.load()) std::this_thread::yield();
     if (tid_out) W32(tid_out, id.load());
     Return(c, handle, 6);
@@ -1648,7 +1671,11 @@ K(GlobalSize) { Return(c, Arg(c, 0) ? HeapSize(Arg(c, 0)) : 0, 1); }
 K(GlobalMemoryStatusEx) {
     uint32_t m = Arg(c, 0);
     uint64_t phys = uint64_t(sysconf(_SC_PHYS_PAGES)) * uint64_t(sysconf(_SC_PAGESIZE));
+#ifdef __APPLE__
+    uint64_t avail = M2AvailPhysBytes();
+#else
     uint64_t avail = uint64_t(sysconf(_SC_AVPHYS_PAGES)) * uint64_t(sysconf(_SC_PAGESIZE));
+#endif
     W32(m + 4, phys ? uint32_t(100 - avail * 100 / phys) : 0);
     auto w64 = [&](uint32_t off, uint64_t v) { W32(m + off, uint32_t(v)); W32(m + off + 4, uint32_t(v >> 32)); };
     w64(8, phys);

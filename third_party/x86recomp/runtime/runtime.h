@@ -79,10 +79,17 @@ static inline int RecompDirect(uint32_t target) {
 #ifdef RECOMP_FLAT_MEMORY
 /* Native host: guest memory is a 4 GiB window at RECOMP_GUEST_BASE (a constant, so the addition folds into the
  * addressing); 0 puts it in the low 4 GiB, where Android's Java heap and Qualcomm's GPU driver also live. */
+#if defined(RECOMP_GUEST_BASE_DYNAMIC)
+/* The window lies wherever the host could reserve it (iOS: the address space layout is not ours to pick); the host
+ * sets RecompGuestBase once, before any guest code runs. One extra load per access, usually hoisted. */
+extern uintptr_t RecompGuestBase;
+static inline uint8_t* G(uint32_t a) { return (uint8_t*)(RecompGuestBase + a); }
+#else
 #ifndef RECOMP_GUEST_BASE
 #define RECOMP_GUEST_BASE 0
 #endif
 static inline uint8_t* G(uint32_t a) { return (uint8_t*)(uintptr_t)((uint64_t)RECOMP_GUEST_BASE + a); }
+#endif
 #else
 static inline uint8_t* G(uint32_t a) { return RecompMemoryBase + a; }
 #endif

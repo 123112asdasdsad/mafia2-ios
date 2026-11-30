@@ -61,24 +61,30 @@ uint32_t TebTlsSlot(int index) { return CurrentThread()->teb + kTebTlsSlots + 4 
 // native_fiber_switch(&from->sp, to->sp): saves the callee-saved registers on the current stack, stores the stack
 // pointer, switches to the other stack and restores its registers. A new stack is prepared so that the restore
 // "returns" into native_fiber_start with the Fiber* in a callee-saved register.
+// Mach-O prefixes C symbols with an underscore; ELF does not.
+#ifdef __APPLE__
+#define M2_SYM(name) "_" #name
+#else
+#define M2_SYM(name) #name
+#endif
 extern "C" void native_fiber_switch(void** save_sp, void* to_sp);
 extern "C" void native_fiber_start();
 extern "C" void NativeFiberMain(void* fiber);
 
 #if defined(__x86_64__)
 asm(".text\n"
-    ".globl native_fiber_switch\n"
-    "native_fiber_switch:\n\t"
+    ".globl " M2_SYM(native_fiber_switch) "\n"
+    M2_SYM(native_fiber_switch) ":\n\t"
     "pushq %rbp\n\tpushq %rbx\n\tpushq %r12\n\tpushq %r13\n\tpushq %r14\n\tpushq %r15\n\t"
     "movq %rsp, (%rdi)\n\t"
     "movq %rsi, %rsp\n\t"
     "popq %r15\n\tpopq %r14\n\tpopq %r13\n\tpopq %r12\n\tpopq %rbx\n\tpopq %rbp\n\t"
     "ret\n"
-    ".globl native_fiber_start\n"
-    "native_fiber_start:\n\t"
+    ".globl " M2_SYM(native_fiber_start) "\n"
+    M2_SYM(native_fiber_start) ":\n\t"
     "movq %r12, %rdi\n\t"
     "andq $-16, %rsp\n\t"
-    "call NativeFiberMain\n\t"
+    "call " M2_SYM(NativeFiberMain) "\n\t"
     "ud2\n");
 constexpr int kSavedWords = 6;  // r15 r14 r13 r12 rbx rbp, then the return address
 void* PrepareStack(void* top, void* fiber) {
@@ -90,8 +96,8 @@ void* PrepareStack(void* top, void* fiber) {
 }
 #elif defined(__aarch64__)
 asm(".text\n"
-    ".globl native_fiber_switch\n"
-    "native_fiber_switch:\n\t"
+    ".globl " M2_SYM(native_fiber_switch) "\n"
+    M2_SYM(native_fiber_switch) ":\n\t"
     "sub sp, sp, #160\n\t"
     "stp x19, x20, [sp, #0]\n\tstp x21, x22, [sp, #16]\n\tstp x23, x24, [sp, #32]\n\t"
     "stp x25, x26, [sp, #48]\n\tstp x27, x28, [sp, #64]\n\tstp x29, x30, [sp, #80]\n\t"
@@ -102,10 +108,10 @@ asm(".text\n"
     "ldp d8, d9, [sp, #96]\n\tldp d10, d11, [sp, #112]\n\tldp d12, d13, [sp, #128]\n\tldp d14, d15, [sp, #144]\n\t"
     "add sp, sp, #160\n\t"
     "ret\n"
-    ".globl native_fiber_start\n"
-    "native_fiber_start:\n\t"
+    ".globl " M2_SYM(native_fiber_start) "\n"
+    M2_SYM(native_fiber_start) ":\n\t"
     "mov x0, x19\n\t"
-    "bl NativeFiberMain\n\t"
+    "bl " M2_SYM(NativeFiberMain) "\n\t"
     "brk #0\n");
 void* PrepareStack(void* top, void* fiber) {
     auto* sp = reinterpret_cast<uintptr_t*>((reinterpret_cast<uintptr_t>(top) & ~uintptr_t(15)) - 160);

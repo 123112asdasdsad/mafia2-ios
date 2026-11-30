@@ -82,7 +82,11 @@ void Run(int seconds) {
             threads = g_threads;
         }
         for (const Registered& r : threads) {
+#ifdef __APPLE__
+            pthread_kill(r.handle, SIGUSR2);  // Darwin has no tgkill; guest threads live as long as the game
+#else
             tgkill(getpid(), r.tid, SIGUSR2);  // by tid: a thread that has exited is just skipped (ESRCH)
+#endif
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
         }
     }

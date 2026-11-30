@@ -332,7 +332,7 @@ void ForwardInput(const SDL_Event& e) {
             {   // The engine's cursor follows DirectInput deltas, not window messages, and moves by a fixed fraction of
                 // them (about 0.4 client pixels per delta pixel at 1200x540): feed deltas in client pixels, divided
                 // by that gain, so the cursor lands where the finger is (setting mouse_gain, 0 = raw deltas).
-                #ifdef __ANDROID__
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)  // touch screens
                 static const double gain = SettingInt("mouse_gain_pct", 100) / 100.0;
 #else
                 static const double gain = SettingInt("mouse_gain_pct", 0) / 100.0;

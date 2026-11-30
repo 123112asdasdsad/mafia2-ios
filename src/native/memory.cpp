@@ -127,16 +127,42 @@ int ClassFor(uint32_t total) {
 
 }  // namespace
 
+#ifdef RECOMP_GUEST_BASE_DYNAMIC
+}  // namespace native
+extern "C" uintptr_t RecompGuestBase = 0;
+namespace native {
+#endif
+
 void InitGuestMemory() {
+#ifdef RECOMP_GUEST_BASE_DYNAMIC
+    // Anywhere the kernel has 4 GiB of address space (iOS needs the extended virtual addressing entitlement).
+    void* p = mmap(nullptr, kWindow, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (p == MAP_FAILED) {
+        Fatal("cannot reserve 4 GiB of address space for the guest (%s); iOS needs the "
+              "com.apple.developer.kernel.extended-virtual-addressing entitlement", strerror(errno));
+    }
+    RecompGuestBase = reinterpret_cast<uintptr_t>(p);
+#else
     void* want = reinterpret_cast<void*>(static_cast<uintptr_t>(kGuestBase));
+#ifdef __APPLE__
+    // Darwin has no MAP_FIXED_NOREPLACE: ask for the address as a hint and check that the kernel kept it (a fixed
+    // mapping could silently replace something already there).
+    void* p = mmap(want, kWindow, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (p != MAP_FAILED && p != want) {
+        munmap(p, kWindow);
+        p = nullptr;
+    }
+#else
     void* p = mmap(want, kWindow, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
+#endif
     if (p != want) {
         Fatal("cannot reserve the guest address space at %llx (%s)", (unsigned long long)kGuestBase,
               p == MAP_FAILED ? strerror(errno) : "taken");
     }
+#endif
     // The first page reads as zeros: the movie player reads a cleared descriptor for one frame when a script stops a
     // preview (FUN_006a7ae0, [0x2a0] == 0 while still in the playing state). Writes through null still fault.
-    mprotect(p, 4096, PROT_READ);
+    mprotect(p, size_t(getpagesize()), PROT_READ);  // one host page: 4 KiB on Linux/Android, 16 KiB on Apple
     g_free[kArenaLo] = kArenaHi - kArenaLo;
     Log("memory: guest window at %llx, arena %u MiB", (unsigned long long)kGuestBase, (kArenaHi - kArenaLo) >> 20);
     InitClasses();

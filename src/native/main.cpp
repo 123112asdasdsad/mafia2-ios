@@ -3,12 +3,19 @@
 // point (the MSVC CRT startup, which calls WinMain). From there the game drives itself: it creates its window,
 // runs its message loop (user32.cpp turns SDL events into window messages) and ends through ExitProcess.
 #include <SDL2/SDL.h>
-#include <SDL2/SDL_main.h>  // Android: main() becomes SDL_main, called by SDLActivity
+#include <SDL2/SDL_main.h>  // Android: main() becomes SDL_main, called by SDLActivity (iOS: by SDL's UIKit delegate)
+#ifdef __APPLE__
+#include <SDL2/SDL_vulkan.h>
+#include <TargetConditionals.h>
+#include <sys/stat.h>
+#endif
 #include <dirent.h>
 #include <dlfcn.h>
 #include <sched.h>
 #include <signal.h>
+#ifndef __APPLE__  // Darwin: ucontext_t comes with <signal.h>
 #include <ucontext.h>
+#endif
 #include <unwind.h>
 #include <unistd.h>
 #ifdef __ANDROID__
@@ -104,7 +111,12 @@ void OnCrash(int sig, siginfo_t* info, void* context) {
     snprintf(line, sizeof(line), "crash: signal %d (%s) code %d addr %p on tid %d", sig, strsignal(sig), info->si_code,
              info->si_addr, int(gettid()));
     CrashWrite(line);
-#if defined(__aarch64__)
+#if defined(__APPLE__)
+    DescribeAddress(line, sizeof(line), "pc", M2_UC_PC(static_cast<ucontext_t*>(context)));
+    CrashWrite(line);
+    DescribeAddress(line, sizeof(line), "lr", M2_UC_LR(static_cast<ucontext_t*>(context)));
+    CrashWrite(line);
+#elif defined(__aarch64__)
     const auto& mc = static_cast<ucontext_t*>(context)->uc_mcontext;
     DescribeAddress(line, sizeof(line), "pc", mc.pc);
     CrashWrite(line);
@@ -181,6 +193,10 @@ void StartProfiler();  // profiler.cpp
 void ForwardInput(const SDL_Event& e);
 void InjectKey(SDL_Scancode sc, bool down);
 extern SDL_Window* g_sdl_window;
+#ifdef __APPLE__
+void AppleShellCredit();                    // apple_bridge.cpp
+void AppleWindowCreated(SDL_Window* window);
+#endif
 
 }  // namespace native
 
@@ -282,6 +298,8 @@ void PinDxvkThreads() {
 
 using namespace native;
 
+extern "C" const uint32_t g_recomp_count;  // the generated code's function table (build/recomp/all/table.c)
+
 #ifdef __ANDROID__
 // DXVK and FAudio report errors on stderr, which goes nowhere in an app: forward it to logcat (tag mafia2re-err).
 static void RedirectStderrToLogcat() {
@@ -356,6 +374,44 @@ int main(int argc, char** argv) {
         return 1;
     }
 #endif
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    // iOS: the credit check of the Android build applies here too (the Swift shell hands over its own copy).
+    AppleShellCredit();
+    if (const char* credit = getenv("MAFIA2RE_CREDIT"); !credit || strcmp(credit, kCredit) != 0) {
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, kCredit,
+                                 "This build of the Mafia II port was modified: the author's credit is missing.\n"
+                                 "The port is made by VinTeRuS - patreon.com/cw/VinTeRuS",
+                                 nullptr);
+        return 1;
+    }
+    // Everything lives in the app sandbox. Documents (shown in Finder and the Files app): the game in
+    // Documents/game (pc/, edit/, physx/ copied by the user), the logs and mafia2re.ini. Saves and settings of the
+    // game (native_c, userdata) go to Application Support, the shader caches to Library/Caches.
+    static std::string ios_docs, ios_support, ios_game, ios_cache;
+    if (const char* home = getenv("HOME")) {
+        ios_docs = std::string(home) + "/Documents";
+        ios_support = std::string(home) + "/Library/Application Support";
+        ios_cache = std::string(home) + "/Library/Caches";
+    }
+    mkdir(ios_support.c_str(), 0755);
+    if (chdir(ios_docs.c_str()) != 0) return 1;
+    g_data_dir = ios_docs.c_str();
+    setenv("MAFIA2RE_USERDATA_DIR", (ios_support + "/userdata").c_str(), 0);
+    setenv("DXVK_STATE_CACHE_PATH", ios_cache.c_str(), 0);
+    setenv("DXVK_LOG_PATH", ios_docs.c_str(), 0);
+    setenv("DXVK_LOG_LEVEL", "info", 0);
+    if (!g_game_dir) {
+        ios_game = ios_docs + "/game";
+        g_game_dir = ios_game.c_str();
+    }
+    if (std::string exe = std::string(g_game_dir) + "/pc/mafia2.exe"; access(exe.c_str(), R_OK) != 0) {
+        std::string msg = "Cannot read " + exe + " (" + strerror(errno) +
+                          ").\nCopy your game folder (pc, edit) and the physx folder into the app's 'game' folder "
+                          "with Finder or the Files app.";
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, kCredit, msg.c_str(), nullptr);
+        return 1;
+    }
+#endif
     if (!g_game_dir) {
         fprintf(stderr, "usage: %s <game directory>\n", argv[0]);
         return 2;
@@ -387,6 +443,12 @@ int main(int argc, char** argv) {
     // the perf line's "dxvk-shader" thread group shows the real thread count.
     Log("dxvk: %d cpus, DXVK_CONFIG='%s' (numCompilerThreads/GPL unset = DXVK defaults)", int(sysconf(_SC_NPROCESSORS_ONLN)),
         getenv("DXVK_CONFIG") ? getenv("DXVK_CONFIG") : "");
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+    SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2");  // dimmed; a swipe still needs two strokes
+    SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, "playback");    // plays with the mute switch on, like a game should
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");       // touches belong to the overlay (TouchOverlay.swift)
+#endif
 #ifdef __ANDROID__
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
     // PlayStation pads over Bluetooth: SDL's HIDAPI driver needs Bluetooth permissions the app doesn't ask for and can
@@ -398,13 +460,32 @@ int main(int argc, char** argv) {
     // The window exists before the game asks for one: CreateWindowExW hands out this one (user32.cpp).
     g_sdl_window = SDL_CreateWindow("Mafia II - port by VinTeRuS", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 720,
                                     SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
                                         | SDL_WINDOW_FULLSCREEN
+#endif
+#ifdef __APPLE__
+                                        | SDL_WINDOW_ALLOW_HIGHDPI  // the CAMetalLayer at the screen's pixel size
 #endif
     );
     if (!g_sdl_window) Fatal("SDL_CreateWindow: %s", SDL_GetError());
+#ifdef __APPLE__
+    // Apple: SDL loaded MoltenVK for the Vulkan window (iOS: linked into the app); DXVK takes the same entry point
+    // instead of looking for a Vulkan loader of its own (dxvk-apple.patch, vulkan_loader.cpp).
+    if (auto gipa = SDL_Vulkan_GetVkGetInstanceProcAddr()) {
+        char hex[32];
+        snprintf(hex, sizeof hex, "%llx", (unsigned long long)reinterpret_cast<uintptr_t>(gipa));
+        setenv("DXVK_VK_GIPA", hex, 1);
+        Log("vulkan: MoltenVK vkGetInstanceProcAddr %s", hex);
+    } else {
+        StartupFailure("Vulkan (MoltenVK) is not available.");
+    }
+    AppleWindowCreated(g_sdl_window);  // lifecycle events; iOS: the touch overlay (apple_bridge.cpp)
+#endif
     int window_w, window_h;
     SDL_GetWindowSize(g_sdl_window, &window_w, &window_h);
+#if defined(__APPLE__)
+    SDL_Vulkan_GetDrawableSize(g_sdl_window, &window_w, &window_h);  // pixels (Retina), the swap chain's size
+#endif
 #ifdef __ANDROID__
     SDL_DisplayMode mode;  // the window becomes the whole screen; its size is not known yet
     if (SDL_GetDesktopDisplayMode(0, &mode) == 0) {
@@ -415,6 +496,10 @@ int main(int argc, char** argv) {
     InitClientSize(window_w, window_h);
     StartDebugConsole();
 
+    if (g_recomp_count == 0) {
+        StartupFailure("This build contains no recompiled game code. Generate it from your own pc/mafia2.exe "
+                       "(tools/regen_main.sh, tools/regen_extra.sh) and rebuild.");
+    }
     std::string exe = std::string(g_game_dir) + "/pc/mafia2.exe";
     if (!LoadImage(exe.c_str(), &g_engine, kEngineBase)) StartupFailure("Cannot load mafia2.exe.");
     // GOG's build still drives Steam interfaces through common.dll; their thiscall methods pop an unknown number of
