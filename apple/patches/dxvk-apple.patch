@@ -1,7 +1,7 @@
 From 1f5e337318e3d8e831d93f233b5ad268730821b1 Mon Sep 17 00:00:00 2001
 From: port <port@localhost>
 Date: Mon, 30 Nov 2026 14:54:00 +0100
-Subject: [PATCH 1/3] Apple (macOS/iOS) build of d3d9 native: Darwin compat,
+Subject: [PATCH 1/4] Apple (macOS/iOS) build of d3d9 native: Darwin compat,
  static d3d9, SDL2 from the program, host GIPA
 
 ---
@@ -193,7 +193,7 @@ index d8c0255..1b5af0f 100644
 From 4f315e0bf0d77cc45a1422b3b997c731bcf26ea4 Mon Sep 17 00:00:00 2001
 From: port <port@localhost>
 Date: Mon, 30 Nov 2026 15:02:08 +0100
-Subject: [PATCH 2/3] SDL2 WSI on Apple: drawable size in pixels
+Subject: [PATCH 2/4] SDL2 WSI on Apple: drawable size in pixels
 
 ---
  src/wsi/sdl2/wsi_platform_sdl2_funcs.h | 1 +
@@ -237,7 +237,7 @@ index a1999dd..fbe3ce4 100644
 From 33e71cf4326b5fe36d55e65f1dbe950a9bb11164 Mon Sep 17 00:00:00 2001
 From: DEDSEC <dedsec@Macs-MacBook-Pro.local>
 Date: Mon, 30 Nov 2026 15:18:05 +0100
-Subject: [PATCH 3/3] SDL2 WSI on Apple: find SDL through RTLD_DEFAULT (apps
+Subject: [PATCH 3/4] SDL2 WSI on Apple: find SDL through RTLD_DEFAULT (apps
  loaded as libraries, e.g. LiveContainer)
 
 ---
@@ -299,6 +299,95 @@ index b1c1a99..bc11133 100644
      #define SDL_PROC(ret, name, params) \
        typedef ret (SDLCALL *pfn_##name) params; \
        pfn_##name name;
+-- 
+2.54.0 (Apple Git-157)
+
+
+From 3db07bc1ce811acccd362e01428031b4b81445fa Mon Sep 17 00:00:00 2001
+From: port <port@localhost>
+Date: Mon, 30 Nov 2026 22:00:59 +0100
+Subject: [PATCH 4/4] D3D9 on Apple: shadow samplers share the colour variable,
+ depth compare done in the shader (Metal cannot alias bindings)
+
+---
+ src/d3d9/d3d9_device.cpp   |  4 ++++
+ src/dxso/dxso_compiler.cpp | 25 ++++++++++++++++++++++++-
+ src/dxso/dxso_compiler.h   |  3 +++
+ 3 files changed, 31 insertions(+), 1 deletion(-)
+
+diff --git a/src/d3d9/d3d9_device.cpp b/src/d3d9/d3d9_device.cpp
+index 9ae0280..5b06f30 100644
+--- a/src/d3d9/d3d9_device.cpp
++++ b/src/d3d9/d3d9_device.cpp
+@@ -7107,7 +7107,11 @@ namespace dxvk {
+           DecodeAddressMode(cState.addressW));
+       }
+ 
++#ifdef __APPLE__
++      key.setDepthCompare(false, VK_COMPARE_OP_LESS_OR_EQUAL);  // compared in the shader (dxso_compiler.cpp emitSample)
++#else
+       key.setDepthCompare(cIsDepth, VK_COMPARE_OP_LESS_OR_EQUAL);
++#endif
+ 
+       if (cState.mipFilter) {
+         // Anisotropic filtering doesn't make any sense with only one mip
+diff --git a/src/dxso/dxso_compiler.cpp b/src/dxso/dxso_compiler.cpp
+index 29299ee..f7fce26 100644
+--- a/src/dxso/dxso_compiler.cpp
++++ b/src/dxso/dxso_compiler.cpp
+@@ -706,6 +706,17 @@ namespace dxvk {
+         ? m_samplers[idx].color[type]
+         : m_samplers[idx].depth[type];
+ 
++#ifdef __APPLE__
++      // Metal cannot bind two shader variables to one descriptor binding (SPIRV-Cross drops the second from the
++      // argument buffer, or both claim one texture index), and every sampler here would have a colour and a depth
++      // variable on the same binding. The depth variant reuses the colour one; emitSample compares in the shader.
++      if (depth) {
++        sampler = m_samplers[idx].color[type];
++        sampler.emulatedDepth = true;
++        return;
++      }
++#endif
++
+       spv::Dim dimensionality;
+ 
+       const char* suffix = "_2d";
+@@ -3149,7 +3160,19 @@ void DxsoCompiler::emitControlFlowGenericLoop(
+     uint32_t val;
+ 
+ 
+-    if (depthCompare) {
++    if (depthCompare && samplerInfo.emulatedDepth) {
++      // Plain sample of the depth texture, then D3D9's shadow test (D3DCMP_LESSEQUAL): ref <= depth -> 1, else 0.
++      const uint32_t f32 = m_module.defFloatType(32);
++      const uint32_t vec4 = m_module.defVectorType(f32, 4);
++      uint32_t texel = explicitLod
++        ? m_module.opImageSampleExplicitLod(vec4, sampledImage, coordinates.id, operands)
++        : m_module.opImageSampleImplicitLod(vec4, sampledImage, coordinates.id, operands);
++      const uint32_t x = 0;
++      uint32_t depthValue = m_module.opCompositeExtract(f32, texel, 1, &x);
++      uint32_t lit = m_module.opFOrdLessThanEqual(m_module.defBoolType(), reference, depthValue);
++      val = m_module.opSelect(resultType, lit, m_module.constf32(1.0f), m_module.constf32(0.0f));
++    }
++    else if (depthCompare) {
+       if (explicitLod)
+         val = m_module.opImageSampleDrefExplicitLod(resultType, sampledImage, coordinates.id, reference, operands);
+       else
+diff --git a/src/dxso/dxso_compiler.h b/src/dxso/dxso_compiler.h
+index 4da5473..de46f83 100644
+--- a/src/dxso/dxso_compiler.h
++++ b/src/dxso/dxso_compiler.h
+@@ -106,6 +106,9 @@ namespace dxvk {
+     uint32_t typeId = 0;
+ 
+     uint32_t imageTypeId = 0;
++
++    // Apple (MoltenVK): the depth variant shares the colour variable; the compare is done in the shader.
++    bool emulatedDepth = false;
+   };
+ 
+   enum DxsoSamplerType : uint32_t {
 -- 
 2.54.0 (Apple Git-157)
 
