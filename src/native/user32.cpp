@@ -281,6 +281,19 @@ void PumpSdl() {
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_QUIT || e.type == SDL_APP_TERMINATING) {
             Post(kMainWindow, kWmClose, 0, 0);
+#ifdef __APPLE__
+            // Cmd+Q, the window's close button, kill/pkill (SDL turns SIGTERM into SDL_QUIT): the game closes its window
+            // itself, but one stuck on a loading screen never reads the message. Then the process ends after 3 s.
+            static std::atomic<bool> quitting{false};
+            if (!quitting.exchange(true)) {
+                std::thread([] {
+                    std::this_thread::sleep_for(std::chrono::seconds(3));
+                    Log("quit: the game did not close within 3 s, ending the process");
+                    fflush(nullptr);
+                    _exit(0);
+                }).detach();
+            }
+#endif
         } else if (e.type == SDL_WINDOWEVENT) {
             if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
                 Post(kMainWindow, kWmActivateApp, 1, 0);
