@@ -958,8 +958,15 @@ K(LeaveCriticalSection) {
 }
 K(TryEnterCriticalSection) { Return(c, CriticalSection(Arg(c, 0))->try_lock() ? 1 : 0, 1); }
 
+std::atomic<uint32_t> g_watched_handle{0};  // set by a long INFINITE wait (WaitForSingleObject)
+void WatchedSignal(Ctx* c, const char* what) {
+    static std::atomic<int> lines{0};
+    if (Arg(c, 0) == g_watched_handle.load() && lines.fetch_add(1) < 60)
+        Log("wait: %s(%08x, %u) by thread %u at guest %08x", what, Arg(c, 0), Arg(c, 1), CurrentTid(), R32(c->esp));
+}
 K(CreateEventA) { Return(c, NewHandle(new Event(Arg(c, 1) != 0, Arg(c, 2) != 0)), 4); }
 K(SetEvent) {
+    WatchedSignal(c, "SetEvent");
     auto* e = static_cast<Event*>(HandleObject(Arg(c, 0)));
     std::lock_guard<std::mutex> lock(g_kernel_mutex);
     if (e && e->type == KType::Event) {
@@ -980,6 +987,7 @@ K(ResetEvent) {
 }
 K(CreateSemaphoreA) { Return(c, NewHandle(new Semaphore(int32_t(Arg(c, 1)), int32_t(Arg(c, 2)))), 4); }
 K(ReleaseSemaphore) {
+    WatchedSignal(c, "ReleaseSemaphore");
     auto* s = static_cast<Semaphore*>(HandleObject(Arg(c, 0)));
     std::lock_guard<std::mutex> lock(g_kernel_mutex);
     if (!s || s->type != KType::Semaphore) {
@@ -1024,6 +1032,21 @@ K(WaitForSingleObject) {
     }
     uint32_t tid = CurrentTid();
     std::unique_lock<std::mutex> lock(g_kernel_mutex);
+    // Hang diagnosis: an INFINITE wait still blocked after 5 s is logged with what it waits for, and from then on every
+    // signal of that object is logged with its caller (WatchedSignal), to see who should have woken it.
+    // MAFIA2RE_WATCH_WAIT=<guest return address in hex>: only that wait (idle workers block INFINITE all the time).
+    static const uint32_t watch_ret = getenv("MAFIA2RE_WATCH_WAIT") ? uint32_t(strtoul(getenv("MAFIA2RE_WATCH_WAIT"), nullptr, 16)) : 0;
+    if (Arg(c, 1) == 0xffffffffu && (!watch_ret || R32(c->esp) == watch_ret) &&
+        !WaitKernel(lock, 5000, &o, 1, [&] { return o->Signaled(tid); })) {
+        static std::atomic<int> logged{0};
+        if (logged.fetch_add(1) < 10) {
+            int value = o->type == KType::Semaphore ? static_cast<Semaphore*>(o)->count
+                        : o->type == KType::Event   ? int(static_cast<Event*>(o)->state) : -1;
+            Log("wait: thread %u blocked 5 s on handle %08x (type %d, count/state %d) at guest %08x, caller %08x", tid,
+                Arg(c, 0), int(o->type), value, R32(c->esp), R32(c->ebp + 4));
+            g_watched_handle.store(Arg(c, 0));
+        }
+    }
     bool ok = WaitKernel(lock, Arg(c, 1), &o, 1, [&] { return o->Signaled(tid); });
     if (ok) o->Acquire(tid);
     lock.unlock();

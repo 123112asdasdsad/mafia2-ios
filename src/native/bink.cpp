@@ -236,8 +236,9 @@ void k_BinkOpen(Ctx* c) {  // HBINK BinkOpen(const char* name, u32 flags)
         b->frames, b->rate, b->rate_div);
     Return(c, b->guest, 2);
 #else
-    (void)path;
     (void)flags;
+    static int logged = 0;
+    if (logged++ < 5) Log("BinkOpen(%s): no FFmpeg in this build, the movie cannot play", path.c_str());
     Return(c, 0, 2);  // no FFmpeg in this build: movies fail to open
 #endif
 }
