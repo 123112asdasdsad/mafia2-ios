@@ -4,6 +4,7 @@
 #                                libmain.so for the APK (android/build-apk.sh), against the libraries from
 #                                android/build-deps.sh
 PLATFORM ?= linux
+.DEFAULT_GOAL := all
 # Generated at the exe's own base: third_party/x86recomp/tools/recomp.py --functions all --split 400 --out build/recomp/all
 RECOMP_DIR ?= ../../build/recomp/all
 RUNTIME := ../../third_party/x86recomp/runtime
@@ -123,6 +124,12 @@ SRCS := main.cpp memory.cpp loader.cpp imports.cpp runtime.cpp thread.cpp kernel
 ifneq ($(filter macos ios iossim,$(PLATFORM)),)
 SRCS += apple_weak_tables.cpp apple_bridge.cpp
 endif
+# Images without generated code get empty tables (apple_weak_tables.cpp); the object is rebuilt every run (cheap).
+MISSING_IMAGES = $(foreach i,$(EXTRA_IMAGES),$(if $(wildcard ../../build/recomp/$(i)/*.c),,$(i)))
+$(OUT)/apple_weak_tables.o: CXXFLAGS += $(foreach i,$(MISSING_IMAGES),-DM2_WEAK_$(i))
+$(OUT)/apple_weak_tables.o: FORCE
+FORCE:
+.PHONY: FORCE
 EXTRA_IMAGES := physxcore nxcooking apex_release apex_clothing apex_destructible apex_emitter apex_iofx apex_particles
 GEN := $(wildcard $(RECOMP_DIR)/*.c)
 GENX := $(foreach i,$(EXTRA_IMAGES),$(wildcard ../../build/recomp/$(i)/*.c))

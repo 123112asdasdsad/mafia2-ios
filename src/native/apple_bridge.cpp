@@ -37,6 +37,17 @@ __attribute__((weak)) void m2_ios_window_created(void* ui_window, void* ui_view)
     (void)ui_view;
 }
 __attribute__((weak)) const char* m2_ios_shell_credit(void) { return nullptr; }
+// A blocking message box (ShellHooks.swift); 0 when the shell cannot show one (then SDL's is used).
+__attribute__((weak)) int m2_ios_show_message(const char* title, const char* text) {
+    (void)title;
+    (void)text;
+    return 0;
+}
+// The import screen (GameImport.swift): 1 when the game files were imported.
+__attribute__((weak)) int m2_ios_import_game(const char* game_dir) {
+    (void)game_dir;
+    return 0;
+}
 
 // ---- called by Swift ----
 float m2_fps(void) { return g_fps.load(std::memory_order_relaxed); }

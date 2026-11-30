@@ -3,6 +3,9 @@
 // switch (x86-64 and arm64; bionic has no swapcontext).
 
 #include <atomic>
+#include <cerrno>
+#include <sys/mman.h>
+#include <unistd.h>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -123,6 +126,57 @@ void* PrepareStack(void* top, void* fiber) {
 #else
 #error "no fiber context switch for this architecture"
 #endif
+
+// ---- a larger stack for the calling thread ----
+// Runs fn(arg) on a fresh host stack of `size` bytes (guard page below it) on the CURRENT thread, then returns to the
+// thread's own stack. For the main thread on iOS: UIKit and SDL need the game's main loop on the main thread, whose
+// stack is 1 MiB there (LiveContainer runs apps on its own main thread, so the app's -stack_size does not apply).
+#if defined(__aarch64__)
+extern "C" void native_call_on_stack(void* top, void (*fn)(void*), void* arg);
+asm(".text\n"
+    ".globl " M2_SYM(native_call_on_stack) "\n"
+    ".p2align 2\n"
+    M2_SYM(native_call_on_stack) ":\n\t"
+    "stp x29, x30, [sp, #-16]!\n\t"
+    "mov x29, sp\n\t"
+    "and x0, x0, #-16\n\t"
+    "mov x9, sp\n\t"
+    "mov sp, x0\n\t"
+    "stp x9, xzr, [sp, #-16]!\n\t"  // the old sp, on the new stack
+    "mov x0, x2\n\t"
+    "blr x1\n\t"
+    "ldp x9, xzr, [sp], #16\n\t"
+    "mov sp, x9\n\t"
+    "ldp x29, x30, [sp], #16\n\t"
+    "ret\n");
+#elif defined(__x86_64__)
+extern "C" void native_call_on_stack(void* top, void (*fn)(void*), void* arg);
+asm(".text\n"
+    ".globl " M2_SYM(native_call_on_stack) "\n"
+    M2_SYM(native_call_on_stack) ":\n\t"
+    "pushq %rbp\n\tmovq %rsp, %rbp\n\t"
+    "andq $-16, %rdi\n\t"
+    "movq %rsp, %rax\n\tmovq %rdi, %rsp\n\t"
+    "pushq %rax\n\tsubq $8, %rsp\n\t"
+    "movq %rdx, %rdi\n\tcall *%rsi\n\t"
+    "addq $8, %rsp\n\tpopq %rsp\n\t"
+    "popq %rbp\n\tret\n");
+#endif
+
+void RunOnLargeStack(size_t size, void (*fn)(void*), void* arg) {
+    const size_t page = size_t(getpagesize());
+    size = (size + page - 1) & ~(page - 1);
+    void* mem = mmap(nullptr, size + page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (mem == MAP_FAILED) {
+        Log("stack: no %zu MiB host stack (%s), staying on the thread's own", size >> 20, strerror(errno));
+        fn(arg);
+        return;
+    }
+    mprotect(mem, page, PROT_NONE);  // guard page: an overflow faults instead of running into other memory
+    Log("stack: running on a %zu MiB host stack", size >> 20);
+    native_call_on_stack(static_cast<char*>(mem) + page + size, fn, arg);
+    munmap(mem, size + page);
+}
 
 // ---- fibers ----
 namespace {

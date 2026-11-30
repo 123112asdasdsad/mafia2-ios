@@ -11,7 +11,7 @@ DXVK_SRC=$DATA/src/dxvk
 PY=$DATA/venv/bin/python
 OUT=build/$P-smoke
 mkdir -p $OUT
-make -s -C src/native PLATFORM=$P DXVK="$DXVK_SRC" -j8 >/dev/null
+make -s -C src/native PLATFORM=$P DXVK="$DXVK_SRC" -j8 ../../build/$P/libmafia2core.a >/dev/null  # the host only: the test brings its own guest code
 $PY -I apple/tests/make_test_pe.py $OUT >/dev/null
 (cd $OUT && $PY -I "$ROOT/third_party/x86recomp/tools/recomp.py" --config recomp_test.py --functions all --out gen.c >/dev/null)
 if [ $P = iossim ]; then SDK=iphonesimulator; MIN=-mios-simulator-version-min=17.0; else SDK=iphoneos; MIN=-miphoneos-version-min=17.0; fi

@@ -249,6 +249,13 @@ int main(int argc, char** argv) {
         pthread_attr_destroy(&attr);
         pthread_join(th, nullptr);
         Check(deep.per_call > 0, "recursion 20000 deep (64 MiB thread)", (long long)deep.per_call, 1);
+        // The game's path on iOS (main.cpp): the main thread itself switched to a 64 MiB host stack (thread.cpp).
+        struct OnMain {
+            static void Run(void* p) { static_cast<DeepRun*>(p)->per_call = StackPerGuestCall(static_cast<DeepRun*>(p)->depth); }
+        };
+        DeepRun main_deep{100000, 0};
+        RunOnLargeStack(64u << 20, OnMain::Run, &main_deep);
+        Check(main_deep.per_call > 0, "recursion 100000 deep, main thread", (long long)main_deep.per_call, 1);
     }
 
     // Fibers: the main thread becomes a fiber, a guest fiber switches back to it through the SwitchToFiber import.

@@ -59,6 +59,8 @@ struct GuestThread {
     uint32_t current_fiber;  // guest fiber handle (0 when the thread is not a fiber)
 };
 GuestThread* CurrentThread();
+// Runs fn(arg) on a fresh host stack of `size` bytes on the calling thread (thread.cpp).
+void RunOnLargeStack(size_t size, void (*fn)(void*), void* arg);
 // Creates the guest state for the calling host thread (main thread or a thread started by CreateThread).
 GuestThread* AttachThread(uint32_t stack_size);
 // Hang diagnostics (watchdog.cpp): guest threads register themselves; the watchdog watches the frame counter.

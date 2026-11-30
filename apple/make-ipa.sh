@@ -11,6 +11,7 @@ xcodebuild -project MafiaII.xcodeproj -scheme MafiaII -sdk iphoneos -configurati
     -derivedDataPath "$ROOT/build/xcode" CODE_SIGNING_ALLOWED=NO build > "$ROOT/build/xcode-ipa.log" 2>&1 \
     || { grep -E "error|^ld:" "$ROOT/build/xcode-ipa.log" | head; exit 1; }
 APP="$ROOT/build/xcode/Build/Products/Release-iphoneos/MafiaII.app"
+"$ROOT/apple/tools/apply-icon.sh" "$APP" "${M2_GAME_EXE:-$HOME/mafia2-re-data/game/pc/mafia2.exe}" iphoneos  # icon from your own game
 codesign -f -s - --entitlements MafiaII/MafiaII.entitlements "$APP"
 rm -rf "$ROOT/build/ipa" && mkdir -p "$ROOT/build/ipa/Payload"
 cp -R "$APP" "$ROOT/build/ipa/Payload/"

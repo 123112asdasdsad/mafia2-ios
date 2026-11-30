@@ -39,6 +39,10 @@
 #include "guest.h"
 #include "win.h"
 
+#ifdef __APPLE__
+extern "C" int m2_ios_show_message(const char* title, const char* text);  // ShellHooks.swift
+#endif
+
 namespace native {
 
 const char* g_game_dir = nullptr;
@@ -178,6 +182,9 @@ void Fatal(const char* fmt, ...) {
     Log("startup failed: %s", what);
     VulkanDriverAbandon();
     std::string msg = std::string(what) + "\n\nDetails are in mafia2-native.log.";
+#ifdef __APPLE__
+    if (!m2_ios_show_message("Mafia II", msg.c_str()))
+#endif
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Mafia II", msg.c_str(), nullptr);
     _exit(1);
 }
@@ -299,7 +306,10 @@ void PinDxvkThreads() {
 
 using namespace native;
 
-extern "C" const uint32_t g_recomp_count;  // the generated code's function table (build/recomp/all/table.c)
+extern "C" const uint32_t g_recomp_count;
+#ifdef __APPLE__
+extern "C" int m2_ios_import_game(const char* game_dir);  // GameImport.swift (weak default: apple_bridge.cpp)
+#endif  // the generated code's function table (build/recomp/all/table.c)
 
 #ifdef __ANDROID__
 // DXVK and FAudio report errors on stderr, which goes nowhere in an app: forward it to logcat (tag mafia2re-err).
@@ -405,6 +415,10 @@ int main(int argc, char** argv) {
         ios_game = ios_docs + "/game";
         g_game_dir = ios_game.c_str();
     }
+    // No game yet: the import screen (GameImport.swift) copies it from the Files app.
+    if (std::string exe = std::string(g_game_dir) + "/pc/mafia2.exe"; access(exe.c_str(), R_OK) != 0) {
+        m2_ios_import_game(g_game_dir);
+    }
     if (std::string exe = std::string(g_game_dir) + "/pc/mafia2.exe"; access(exe.c_str(), R_OK) != 0) {
         std::string msg = "Cannot read " + exe + " (" + strerror(errno) +
                           ").\nCopy your game folder (pc, edit) and the physx folder into the app's 'game' folder "
@@ -495,7 +509,9 @@ int main(int argc, char** argv) {
     int window_w, window_h;
     SDL_GetWindowSize(g_sdl_window, &window_w, &window_h);
 #if defined(__APPLE__)
-    SDL_Vulkan_GetDrawableSize(g_sdl_window, &window_w, &window_h);  // pixels (Retina), the swap chain's size
+    // Pixels (Retina), the swap chain's size. iOS: the Metal layer does not exist before the Vulkan surface, so the
+    // drawable size would still be in points there; SDL computes the window's pixel size from the screen scale.
+    SDL_GetWindowSizeInPixels(g_sdl_window, &window_w, &window_h);
 #endif
 #ifdef __ANDROID__
     SDL_DisplayMode mode;  // the window becomes the whole screen; its size is not known yet
@@ -536,8 +552,18 @@ int main(int argc, char** argv) {
                        "The port runs the DRM-free GOG build of Mafia II (2010).");
     }
     Log("entry point %08x", g_engine.entry);
-    uint32_t code = GuestCall(g_engine.entry, {});
     // The CRT startup normally leaves through ExitProcess; returning means it gave up.
+    struct Run {
+        static void Entry(void* out) { *static_cast<uint32_t*>(out) = GuestCall(g_engine.entry, {}); }
+    };
+    uint32_t code = 0;
+#ifdef __APPLE__
+    // The engine's main loop runs on this (the main) thread, as UIKit and SDL require. Its own stack is 8 MiB on macOS
+    // but 1 MiB on iOS, and under LiveContainer the app's -stack_size does not apply: run the game on a large stack.
+    RunOnLargeStack(size_t(SettingInt("main_stack_mib", 64)) << 20, Run::Entry, &code);
+#else
+    Run::Entry(&code);
+#endif
     Log("entry point returned %u", code);
     return int(code);
 }
