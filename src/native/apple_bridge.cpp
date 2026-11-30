@@ -43,6 +43,8 @@ __attribute__((weak)) int m2_ios_show_message(const char* title, const char* tex
     (void)text;
     return 0;
 }
+// The game language (ShellHooks.swift): 0 Russian (pc/sds_ru), 1 English (pc/sds_en), -1 not asked.
+__attribute__((weak)) int m2_ios_choose_language(void) { return -1; }
 // The import screen (GameImport.swift): 1 when the game files were imported.
 __attribute__((weak)) int m2_ios_import_game(const char* game_dir) {
     (void)game_dir;

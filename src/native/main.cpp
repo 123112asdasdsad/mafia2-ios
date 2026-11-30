@@ -41,6 +41,7 @@
 
 #ifdef __APPLE__
 extern "C" int m2_ios_show_message(const char* title, const char* text);  // ShellHooks.swift
+extern "C" int m2_ios_choose_language(void);                               // ShellHooks.swift
 #endif
 
 namespace native {
@@ -379,6 +380,8 @@ int main(int argc, char** argv) {
         android_game = std::string(base) + "/game";
         g_game_dir = android_game.c_str();
     }
+    // Language of text and speech: asked before the game starts (config.cpp reads MAFIA2RE_GAME_LANG).
+    if (int lang = m2_ios_choose_language(); lang >= 0) setenv("MAFIA2RE_GAME_LANG", lang ? "1" : "0", 1);
     if (std::string exe = std::string(g_game_dir) + "/pc/mafia2.exe"; access(exe.c_str(), R_OK) != 0) {
         std::string msg = "Cannot read " + exe + " (" + strerror(errno) + ").\nCopy the game files there.";
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, kCredit, msg.c_str(), nullptr);

@@ -13,7 +13,15 @@ cat > "$APP/Contents/MacOS/MafiaII" <<SH
 #!/bin/sh
 cd "$ROOT/build/run-macos"
 export SDL_VULKAN_LIBRARY="\${SDL_VULKAN_LIBRARY:-$HOME/mafia2-re-data/src/MoltenVK/MoltenVK/dylib/macOS/libMoltenVK.dylib}"
-exec "\$(dirname "\$0")/mafia2-native" "\${MAFIA2RE_GAME:-$HOME/mafia2-re-data/game}"
+export MVK_CONFIG_LOG_LEVEL="\${MVK_CONFIG_LOG_LEVEL:-2}"   # MoltenVK errors and warnings
+# Game language, asked at every start (the last choice is preselected): Russian = pc/sds_ru, English = pc/sds_en.
+last=\$(cat game_language.txt 2>/dev/null || echo "Русский")
+choice=\$(osascript -e "choose from list {\\"Русский\\", \\"English\\"} with title \\"Mafia II\\" with prompt \\"Язык игры / Game language\\" default items {\\"\$last\\"}")
+[ "\$choice" = "false" ] && exit 0
+echo "\$choice" > game_language.txt
+if [ "\$choice" = "English" ]; then export MAFIA2RE_GAME_LANG=1; else export MAFIA2RE_GAME_LANG=0; fi
+mv -f mafia2-stderr.log mafia2-stderr.prev.log 2>/dev/null
+exec "\$(dirname "\$0")/mafia2-native" "\${MAFIA2RE_GAME:-$HOME/mafia2-re-data/game}" 2>mafia2-stderr.log
 SH
 chmod +x "$APP/Contents/MacOS/MafiaII"
 cat > "$APP/Contents/Info.plist" <<PL

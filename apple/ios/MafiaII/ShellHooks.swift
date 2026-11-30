@@ -39,3 +39,32 @@ public func m2IosShowMessage(_ title: UnsafePointer<CChar>, _ text: UnsafePointe
     while !done { CFRunLoopRunInMode(.defaultMode, 0.05, true) }
     return 1
 }
+
+/// The game language, asked before every start (the last choice comes first): 0 Russian (pc/sds_ru), 1 English
+/// (pc/sds_en). Shown on its own window: SDL has not created one yet (main.cpp).
+@_cdecl("m2_ios_choose_language")
+public func m2IosChooseLanguage() -> Int32 {
+    var scene: UIWindowScene?
+    for _ in 0..<500 where scene == nil {
+        scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        if scene == nil { CFRunLoopRunInMode(.defaultMode, 0.01, true) }
+    }
+    guard let scene else { return -1 }
+    let window = UIWindow(windowScene: scene)
+    let root = UIViewController()
+    root.view.backgroundColor = .black
+    window.rootViewController = root
+    window.makeKeyAndVisible()
+    let last = UserDefaults.standard.object(forKey: "gameLanguage") as? Int ?? 0
+    var chosen: Int32 = -1
+    let alert = UIAlertController(title: "Mafia II", message: "Язык игры / Game language", preferredStyle: .alert)
+    let options: [(String, Int32)] = [("Русский", 0), ("English", 1)]
+    for (title, value) in (last == 1 ? options.reversed() : options) {
+        alert.addAction(UIAlertAction(title: title, style: .default) { _ in chosen = value })
+    }
+    root.present(alert, animated: false)
+    while chosen < 0 { CFRunLoopRunInMode(.defaultMode, 0.05, true) }
+    UserDefaults.standard.set(Int(chosen), forKey: "gameLanguage")
+    window.isHidden = true
+    return chosen
+}
