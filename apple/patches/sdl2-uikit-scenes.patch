@@ -1,0 +1,38 @@
+diff --git a/src/video/uikit/SDL_uikitwindow.m b/src/video/uikit/SDL_uikitwindow.m
+index 0e0ea05..ca2f26f 100644
+--- a/src/video/uikit/SDL_uikitwindow.m
++++ b/src/video/uikit/SDL_uikitwindow.m
+@@ -207,7 +207,32 @@ int UIKit_CreateWindow(_THIS, SDL_Window *window)
+ 
+         /* ignore the size user requested, and make a fullscreen window */
+         /* !!! FIXME: can we have a smaller view? */
+-        uiwindow = [[SDL_uikitwindow alloc] initWithFrame:data.uiscreen.bounds];
++        uiwindow = nil;
++#if !TARGET_OS_TV
++        /* iOS 27 stops apps that do not adopt the scene lifecycle: the app declares a scene (Info.plist
++           UIApplicationSceneManifest) and the window belongs to it. The scene may connect a moment after launch. */
++        if (@available(iOS 13.0, *)) {
++            UIWindowScene *scene = nil;
++            for (int tries = 0; !scene && tries < 500; ++tries) {
++                for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
++                    if ([s isKindOfClass:[UIWindowScene class]]) {
++                        scene = (UIWindowScene *)s;
++                        break;
++                    }
++                }
++                if (!scene) {
++                    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
++                }
++            }
++            if (scene && data.uiscreen == [UIScreen mainScreen]) {
++                uiwindow = [[SDL_uikitwindow alloc] initWithWindowScene:scene];
++                uiwindow.frame = scene.coordinateSpace.bounds;
++            }
++        }
++#endif
++        if (!uiwindow) {
++            uiwindow = [[SDL_uikitwindow alloc] initWithFrame:data.uiscreen.bounds];
++        }
+ 
+         /* put the window on an external display if appropriate. */
+         if (data.uiscreen != [UIScreen mainScreen]) {

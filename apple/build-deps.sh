@@ -28,7 +28,10 @@ if [ ! -x "$DATA/host/bin/glslang" ]; then
 fi
 
 # ---- sources ----
-[ -d "$SRC/SDL2" ] || git clone -q --depth 1 -b "$SDL_TAG" https://github.com/libsdl-org/SDL.git "$SRC/SDL2"
+if [ ! -d "$SRC/SDL2" ]; then
+    git clone -q --depth 1 -b "$SDL_TAG" https://github.com/libsdl-org/SDL.git "$SRC/SDL2"
+    (cd "$SRC/SDL2" && git apply "$ROOT/apple/patches/sdl2-uikit-scenes.patch")  # iOS 27 scene lifecycle
+fi
 if [ ! -d "$SRC/MoltenVK/MoltenVK" ]; then
     (cd "$SRC" && curl -sSLO "https://github.com/KhronosGroup/MoltenVK/releases/download/$MVK_TAG/MoltenVK-all.tar" &&
         tar xf MoltenVK-all.tar && rm MoltenVK-all.tar)
