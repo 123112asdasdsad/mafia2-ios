@@ -19,6 +19,12 @@ if [ -d "$SRC/depot_50134" ]; then  # Steam Classic depots: merge them
         [ -d "$SRC/depot_$d" ] || { echo "missing depot $d in $SRC (Steam console: download_depot 50130 $d)"; exit 1; }
         cp -cR "$SRC/depot_$d/" "$OUT/"
     done
+    # language depots (Steam console: download_depot 50130 <id>): English 50154 + 50159, Russian 50157 + 50135, ...
+    for d in "$SRC"/depot_*; do
+        case "$(basename "$d")" in depot_50131|depot_50132|depot_50133|depot_50134|depot_50158) continue ;; esac
+        echo "language/extra depot: $(basename "$d")"
+        cp -cR "$d/" "$OUT/"
+    done
     rm -f "$OUT/installscript.vdf"
 else
     cp -cR "$SRC/" "$OUT/"
