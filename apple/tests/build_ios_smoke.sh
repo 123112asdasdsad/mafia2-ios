@@ -27,10 +27,16 @@ rm -f $OUT/libmafia2core.a $OUT/libmafia2game.a
 xcrun ar rcs $OUT/libmafia2core.a $OUT/runtime_smoke.o $OUT/host_main.o $(ls build/$P/*.o | grep -v -e '/main.o$' -e '/recomp_stub_table.o$')
 xcrun ar rcs $OUT/libmafia2game.a $OUT/gen.o
 cd apple/ios
-if [ $P = iossim ]; then SIGN="CODE_SIGNING_ALLOWED=NO"; else SIGN=""; fi
+SIGN="CODE_SIGNING_ALLOWED=NO"  # device: ad-hoc signed IPA below, re-signed by the sideloading tool
 xcodebuild -project MafiaII.xcodeproj -scheme MafiaII -sdk $SDK -configuration Debug -derivedDataPath "$ROOT/build/xcode-smoke" \
     M2_BUILD="$ROOT/$OUT" PRODUCT_BUNDLE_IDENTIFIER=com.mafia2re.ios.smoke PRODUCT_NAME=M2Smoke $SIGN build > "$ROOT/$OUT/xcodebuild.log" 2>&1 \
     || { grep -E "error|^ld:" "$ROOT/$OUT/xcodebuild.log" | head; exit 1; }
 APP=$(ls -d "$ROOT"/build/xcode-smoke/Build/Products/Debug-$SDK/M2Smoke.app)
 cp "$ROOT/$OUT/test.exe" "$APP/"
+if [ $P = ios ]; then
+    codesign -f -s - --entitlements MafiaII/MafiaII.entitlements "$APP"
+    rm -rf "$ROOT/$OUT/ipa" && mkdir -p "$ROOT/$OUT/ipa/Payload" && cp -R "$APP" "$ROOT/$OUT/ipa/Payload/"
+    (cd "$ROOT/$OUT/ipa" && rm -f "$ROOT/build/M2Smoke.ipa" && zip -qry "$ROOT/build/M2Smoke.ipa" Payload)
+    echo "$ROOT/build/M2Smoke.ipa"
+fi
 echo "$APP"
