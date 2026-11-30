@@ -1,7 +1,7 @@
 From 1f5e337318e3d8e831d93f233b5ad268730821b1 Mon Sep 17 00:00:00 2001
 From: port <port@localhost>
 Date: Mon, 30 Nov 2026 14:54:00 +0100
-Subject: [PATCH 1/2] Apple (macOS/iOS) build of d3d9 native: Darwin compat,
+Subject: [PATCH 1/3] Apple (macOS/iOS) build of d3d9 native: Darwin compat,
  static d3d9, SDL2 from the program, host GIPA
 
 ---
@@ -193,7 +193,7 @@ index d8c0255..1b5af0f 100644
 From 4f315e0bf0d77cc45a1422b3b997c731bcf26ea4 Mon Sep 17 00:00:00 2001
 From: port <port@localhost>
 Date: Mon, 30 Nov 2026 15:02:08 +0100
-Subject: [PATCH 2/2] SDL2 WSI on Apple: drawable size in pixels
+Subject: [PATCH 2/3] SDL2 WSI on Apple: drawable size in pixels
 
 ---
  src/wsi/sdl2/wsi_platform_sdl2_funcs.h | 1 +
@@ -230,6 +230,75 @@ index a1999dd..fbe3ce4 100644
  
      if (pWidth)
        *pWidth = uint32_t(w);
+-- 
+2.54.0 (Apple Git-157)
+
+
+From 33e71cf4326b5fe36d55e65f1dbe950a9bb11164 Mon Sep 17 00:00:00 2001
+From: DEDSEC <dedsec@Macs-MacBook-Pro.local>
+Date: Mon, 30 Nov 2026 15:18:05 +0100
+Subject: [PATCH 3/3] SDL2 WSI on Apple: find SDL through RTLD_DEFAULT (apps
+ loaded as libraries, e.g. LiveContainer)
+
+---
+ src/wsi/sdl2/wsi_platform_sdl2.cpp | 15 ++++++++-------
+ src/wsi/sdl2/wsi_platform_sdl2.h   |  3 ++-
+ 2 files changed, 10 insertions(+), 8 deletions(-)
+
+diff --git a/src/wsi/sdl2/wsi_platform_sdl2.cpp b/src/wsi/sdl2/wsi_platform_sdl2.cpp
+index 1b5af0f..d766d99 100644
+--- a/src/wsi/sdl2/wsi_platform_sdl2.cpp
++++ b/src/wsi/sdl2/wsi_platform_sdl2.cpp
+@@ -11,11 +11,11 @@ namespace dxvk::wsi {
+ 
+   Sdl2WsiDriver::Sdl2WsiDriver() {
+ #if defined(__APPLE__)
+-    // Apple: SDL2 linked into the program itself (static on iOS, where apps cannot dlopen their own copies).
+-    libsdl = dlopen(nullptr, RTLD_NOW);
+-    if (libsdl && !GetProcAddress(libsdl, "SDL_Vulkan_CreateSurface")) {
+-      dlclose(libsdl);
+-      libsdl = nullptr;
++    // Apple: SDL2 linked into the process (static on iOS, where apps cannot dlopen their own copies). RTLD_DEFAULT
++    // searches every loaded image: the app may itself be a library loaded by another process (LiveContainer).
++    if (dlsym(RTLD_DEFAULT, "SDL_Vulkan_CreateSurface")) {
++      libsdl = reinterpret_cast<HMODULE>(RTLD_DEFAULT);
++      sdlInProgram = true;
+     }
+     if (!libsdl)
+ #endif
+@@ -36,7 +36,7 @@ namespace dxvk::wsi {
+     #define SDL_PROC(ret, name, params) \
+       name = reinterpret_cast<pfn_##name>(GetProcAddress(libsdl, #name)); \
+       if (name == nullptr) { \
+-        FreeLibrary(libsdl); \
++        if (!sdlInProgram) FreeLibrary(libsdl); \
+         libsdl = nullptr; \
+         throw DxvkError("SDL2 WSI: Failed to load " #name "."); \
+       }
+@@ -44,7 +44,8 @@ namespace dxvk::wsi {
+   }
+ 
+   Sdl2WsiDriver::~Sdl2WsiDriver() {
+-    FreeLibrary(libsdl);
++    if (!sdlInProgram)
++      FreeLibrary(libsdl);
+   }
+ 
+   std::vector<const char *> Sdl2WsiDriver::getInstanceExtensions() {
+diff --git a/src/wsi/sdl2/wsi_platform_sdl2.h b/src/wsi/sdl2/wsi_platform_sdl2.h
+index b1c1a99..bc11133 100644
+--- a/src/wsi/sdl2/wsi_platform_sdl2.h
++++ b/src/wsi/sdl2/wsi_platform_sdl2.h
+@@ -11,7 +11,8 @@ namespace dxvk::wsi {
+ 
+   class Sdl2WsiDriver : public WsiDriver {
+   private:
+-    HMODULE libsdl;
++    HMODULE libsdl = nullptr;
++    bool    sdlInProgram = false;  // Apple: SDL linked into the process (RTLD_DEFAULT), never closed
+     #define SDL_PROC(ret, name, params) \
+       typedef ret (SDLCALL *pfn_##name) params; \
+       pfn_##name name;
 -- 
 2.54.0 (Apple Git-157)
 

@@ -13,6 +13,7 @@
 #include <dlfcn.h>
 #include <sched.h>
 #include <signal.h>
+#include <pthread.h>
 #ifndef __APPLE__  // Darwin: ucontext_t comes with <signal.h>
 #include <ucontext.h>
 #endif
@@ -421,6 +422,16 @@ int main(int argc, char** argv) {
     InstallCrashHandler();
     Log("%s - build %s %s", kCredit, __DATE__, __TIME__);
     InitGuestMemory();
+#ifdef __APPLE__
+    {   // what the system gave this process: a sideloaded app (AltStore, LiveContainer) may run without the
+        // entitlements and with another program's main thread stack
+        Log("apple: main thread stack %zu KiB, bundle %s", pthread_get_stacksize_np(pthread_self()) >> 10,
+            SDL_GetBasePath() ? SDL_GetBasePath() : "?");
+#if TARGET_OS_IPHONE
+        Log("apple: %llu MiB available before the memory limit", (unsigned long long)(M2AvailPhysBytes() >> 20));
+#endif
+    }
+#endif
     if (!PageAlloc(kExtraReserve, kPhysxBase)) Fatal("cannot reserve the PhysX address range");
     GuestThread* main_thread = AttachThread(1u << 20);  // the exe's SizeOfStackReserve
     StartProfiler();  // cpu_profile = 1: sampled hot spots in the log

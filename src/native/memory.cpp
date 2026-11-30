@@ -135,11 +135,18 @@ namespace native {
 
 void InitGuestMemory() {
 #ifdef RECOMP_GUEST_BASE_DYNAMIC
-    // Anywhere the kernel has 4 GiB of address space (iOS needs the extended virtual addressing entitlement).
+    // Anywhere the kernel has 4 GiB of address space. Sideloaded builds may not get the extended virtual addressing
+    // entitlement: then the 2 GiB the guest actually uses (the game is not large-address aware: images, arena,
+    // stacks and thunks all lie below kArenaHi), with a guard page range after it.
     void* p = mmap(nullptr, kWindow, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (p == MAP_FAILED) {
-        Fatal("cannot reserve 4 GiB of address space for the guest (%s); iOS needs the "
-              "com.apple.developer.kernel.extended-virtual-addressing entitlement", strerror(errno));
+        const uint64_t small = uint64_t(kArenaHi) + (64ull << 20);
+        Log("memory: no 4 GiB window (%s), trying %llu MiB", strerror(errno), (unsigned long long)(small >> 20));
+        p = mmap(nullptr, small, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        if (p == MAP_FAILED) {
+            Fatal("cannot reserve address space for the guest (%s); the app needs the "
+                  "com.apple.developer.kernel.extended-virtual-addressing entitlement", strerror(errno));
+        }
     }
     RecompGuestBase = reinterpret_cast<uintptr_t>(p);
 #else
