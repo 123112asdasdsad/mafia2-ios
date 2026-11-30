@@ -23,8 +23,10 @@ DEF="-DRECOMP_FLAT_MEMORY -DRECOMP_GUEST_BASE_DYNAMIC -fsigned-char"
 $CC $CFL $DEF -DRECOMP_TSO -std=c11 -O2 -w -fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks $INC -c $OUT/gen.c -o $OUT/gen.o
 $CC++ $CFL $DEF -std=c++17 -O1 -g -w $INC -DSDL_MAIN_HANDLED -Dmain=m2_host_main -c src/native/main.cpp -o $OUT/host_main.o
 $CC++ $CFL $DEF -std=c++17 -O1 -g -w $INC -c apple/tests/runtime_smoke.cpp -o $OUT/runtime_smoke.o
+# the test links no PhysX/APEX code: empty tables for all of them (apple_weak_tables.cpp)
+$CC++ $CFL $DEF -std=c++17 -O1 -w $INC -DM2_WEAK_physxcore -DM2_WEAK_nxcooking -DM2_WEAK_apex_release -DM2_WEAK_apex_clothing -DM2_WEAK_apex_destructible -DM2_WEAK_apex_emitter -DM2_WEAK_apex_iofx -DM2_WEAK_apex_particles -c src/native/apple_weak_tables.cpp -o $OUT/weak_tables.o
 rm -f $OUT/libmafia2core.a $OUT/libmafia2game.a
-xcrun ar rcs $OUT/libmafia2core.a $OUT/runtime_smoke.o $OUT/host_main.o $(ls build/$P/*.o | grep -v -e '/main.o$' -e '/recomp_stub_table.o$')
+xcrun ar rcs $OUT/libmafia2core.a $OUT/runtime_smoke.o $OUT/host_main.o $OUT/weak_tables.o $(ls build/$P/*.o | grep -v -e '/main.o$' -e '/recomp_stub_table.o$' -e '/apple_weak_tables.o$')
 xcrun ar rcs $OUT/libmafia2game.a $OUT/gen.o
 cd apple/ios
 SIGN="CODE_SIGNING_ALLOWED=NO"  # device: ad-hoc signed IPA below, re-signed by the sideloading tool

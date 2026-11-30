@@ -25,7 +25,8 @@ DEF="-DRECOMP_FLAT_MEMORY $GB -fsigned-char"
 clang $CFL $DEF -DRECOMP_TSO -std=c11 -O2 -w -fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks $INC -c $OUT/gen.c -o $OUT/gen.o
 clang++ $CFL $DEF -std=c++17 -O1 -g -w $INC -Dmain=m2_host_main -c src/native/main.cpp -o $OUT/host_main.o
 clang++ $CFL $DEF -std=c++17 -O1 -g -w $INC -c apple/tests/runtime_smoke.cpp -o $OUT/runtime_smoke.o
-HOST_OBJS=$(ls build/macos/*.o | grep -v -e '/main.o$' -e '/recomp_stub_table.o$')
+clang++ $CFL $DEF -std=c++17 -O1 -w $INC -DM2_WEAK_physxcore -DM2_WEAK_nxcooking -DM2_WEAK_apex_release -DM2_WEAK_apex_clothing -DM2_WEAK_apex_destructible -DM2_WEAK_apex_emitter -DM2_WEAK_apex_iofx -DM2_WEAK_apex_particles -c src/native/apple_weak_tables.cpp -o $OUT/weak_tables.o  # no PhysX/APEX in the test
+HOST_OBJS="$OUT/weak_tables.o $(ls build/macos/*.o | grep -v -e '/main.o$' -e '/recomp_stub_table.o$' -e '/apple_weak_tables.o$')"
 DXVK_B=$DEPS/dxvk
 clang++ -arch arm64 -isysroot $SDK -mmacosx-version-min=13.0 -o $OUT/runtime_smoke $OUT/runtime_smoke.o $OUT/host_main.o $OUT/gen.o $HOST_OBJS \
   $DXVK_B/src/d3d9/libdxvk_d3d9_static.a $DXVK_B/src/dxso/libdxso.a $DXVK_B/src/dxvk/libdxvk.a $DXVK_B/src/spirv/libspirv.a \
