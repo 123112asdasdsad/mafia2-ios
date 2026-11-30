@@ -2,3 +2,4 @@
 # each build with tools/check_build_profile.py: the code is the same build at the same addresses.
 31139a089d4bb61f4e777302c38dc7907dccbed3df4b8ca48b1ca93495cd542a  gog           supported (DRM-free)
 3d8b5c505f81e7daebcc8726bfbe00e5c26649bd54ee78ef164c5f26d02d2abd  steam-classic analysis only: the entry point runs Steam's DRM handshake (STEAM_DRM_IPC) before the CRT; the port does not run or bypass it
+16c79a3be483e582719e43d7b451e887e89414be81ca7ecfc0536dd8185e6c2f  gog-galaxy    supported (DRM-free GOG release with Galaxy.dll; same code and addresses as the Steam build, verified running on macOS)

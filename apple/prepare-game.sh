@@ -18,7 +18,7 @@ PY=$DATA/venv/bin/python
 have=$(shasum -a 256 "$GAME/pc/mafia2.exe" | cut -d' ' -f1)
 profile=$(awk -v h="$have" '$1 == h {print $2}' re/builds.txt)
 case "$profile" in
-    gog) ;;
+    gog|gog-galaxy) ;;
     steam-classic)
         [ "${STEAM_ANALYSIS:-0}" = 1 ] || { echo "Steam Classic build: it builds, but stops at start on Steam's DRM (re/builds.txt). STEAM_ANALYSIS=1 to build it anyway."; exit 1; }
         echo "Steam Classic build: analysis build only, it will not start (Steam DRM handshake at the entry point)" ;;

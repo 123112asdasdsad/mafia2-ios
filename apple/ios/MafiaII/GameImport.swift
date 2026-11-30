@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 /// Known builds of pc/mafia2.exe (re/builds.txt).
 private let knownBuilds: [String: (name: String, runs: Bool)] = [
     "31139a089d4bb61f4e777302c38dc7907dccbed3df4b8ca48b1ca93495cd542a": ("GOG (DRM-free)", true),
+    "16c79a3be483e582719e43d7b451e887e89414be81ca7ecfc0536dd8185e6c2f": ("GOG (Galaxy release, DRM-free)", true),
     "3d8b5c505f81e7daebcc8726bfbe00e5c26649bd54ee78ef164c5f26d02d2abd": ("Steam Classic", false),
 ]
 
