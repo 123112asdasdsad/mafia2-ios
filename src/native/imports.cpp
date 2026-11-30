@@ -100,6 +100,21 @@ void ProfiledCall(const Slot& s, uint32_t index, Ctx* ctx) {
 
 }  // namespace
 
+// Build profiles (re/builds.txt): the Steam Classic build imports the Steam API from steam_api.dll and D3DX from
+// d3dx9_42.dll; the GOG build from its wrapper common.dll and from d3dx9_27.dll. Same functions, same game code: the
+// GOG implementations (m2_imports.cpp, stubs.cpp) serve both names.
+static std::string HandlerKey(const char* dll, const char* name) {
+    static const struct { const char* alias; const char* real; } kAliases[] = {{"steam_api.dll", "common.dll"},
+                                                                                {"d3dx9_42.dll", "d3dx9_27.dll"}};
+    for (const auto& a : kAliases) {
+        if (strcmp(dll, a.alias) == 0) {
+            std::string k = Key(a.real, name);
+            if (Handlers().count(k)) return k;
+        }
+    }
+    return Key(dll, name);
+}
+
 void RegisterImports(const ImportDef* defs, size_t count) {
     for (size_t i = 0; i < count; ++i) {
         Handlers()[Key(defs[i].dll, defs[i].name)] = defs[i].fn;
@@ -116,7 +131,7 @@ uint32_t ImportThunk(const char* dll, const char* name) {
     for (size_t i = 0; i < slots.size(); ++i) {
         if (slots[i].dll == dll && slots[i].name == name) return g_thunk_base + kSlot * uint32_t(i);
     }
-    auto h = Handlers().find(key);
+    auto h = Handlers().find(HandlerKey(dll, name));
     slots.push_back({dll, name, h == Handlers().end() ? nullptr : h->second});
     uint32_t addr = g_thunk_base + kSlot * uint32_t(slots.size() - 1);
     if (strcmp(name, "_HUGE") == 0) {
@@ -128,7 +143,7 @@ uint32_t ImportThunk(const char* dll, const char* name) {
     return addr;
 }
 
-bool HasImport(const char* dll, const char* name) { return Handlers().count(Key(dll, name)) != 0; }
+bool HasImport(const char* dll, const char* name) { return Handlers().count(HandlerKey(dll, name)) != 0; }
 
 bool InImportArea(uint32_t target) { return g_thunk_base && target >= g_thunk_base && target < g_thunk_base + kThunkSize; }
 

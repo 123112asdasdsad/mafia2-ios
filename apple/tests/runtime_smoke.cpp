@@ -62,6 +62,34 @@ uint32_t Bits(float f) {
     return b;
 }
 
+// m2test.dll!ProbeSp: the deepest host stack pointer reached by guest code (make_test_pe.py rec()).
+std::atomic<uintptr_t> g_probe_sp{0};
+void ProbeSp(Ctx* c) {
+    g_probe_sp.store(reinterpret_cast<uintptr_t>(__builtin_frame_address(0)));
+    Return(c, 0, 0);
+}
+const ImportDef kTestImports[] = {{"m2test.dll", "ProbeSp", ProbeSp}};
+ImportRegistrar g_test_imports(kTestImports);
+
+constexpr uint32_t kRec = 0x401090;
+// Host stack bytes per nested guest call: rec(0) and rec(n) from the same host frame.
+double StackPerGuestCall(int n) {
+    GuestCall(kRec, {0});
+    const uintptr_t top = g_probe_sp.load();
+    GuestCall(kRec, {uint32_t(n)});
+    return double(top - g_probe_sp.load()) / n;
+}
+struct DeepRun {
+    int depth;
+    double per_call;
+};
+void* DeepMain(void* p) {
+    auto* d = static_cast<DeepRun*>(p);
+    AttachThread(4u << 20);
+    d->per_call = StackPerGuestCall(d->depth);
+    return nullptr;
+}
+
 constexpr uint32_t kAdd = 0x401000, kSum = 0x401010, kCallPtr = 0x401020, kFmul = 0x401030, kSse = 0x401040,
                    kXadd = 0x401060, kTid = 0x401070, kFiber = 0x401080;
 
@@ -203,6 +231,25 @@ int main(int argc, char** argv) {
     }
     for (auto& t : threads) pthread_join(t, nullptr);
     Check(R32(counter) == 400000, "4 threads x 100000 lock xadd", R32(counter), 400000);
+
+    // Recursion: host stack per nested guest call, and how deep the main thread's stack lets the guest go (LiveContainer
+    // runs apps on its own ~1 MiB main thread, where the game's main loop runs).
+    {
+        const double per = StackPerGuestCall(200);
+        const size_t main_stack = pthread_get_stacksize_np(pthread_self());
+        std::printf("env  host stack per nested guest call: %.0f bytes -> about %zu nested calls fit in the main stack\n", per,
+                    per > 0 ? size_t(double(main_stack) / per) : 0);
+        Check(per > 0 && per < 4096, "recursion 200 deep (main thread)", (long long)per, 1);
+        DeepRun deep{20000, 0};
+        pthread_t th;
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setstacksize(&attr, 64u << 20);
+        pthread_create(&th, &attr, DeepMain, &deep);
+        pthread_attr_destroy(&attr);
+        pthread_join(th, nullptr);
+        Check(deep.per_call > 0, "recursion 20000 deep (64 MiB thread)", (long long)deep.per_call, 1);
+    }
 
     // Fibers: the main thread becomes a fiber, a guest fiber switches back to it through the SwitchToFiber import.
     const uint32_t main_fiber = FiberConvertThread(0);

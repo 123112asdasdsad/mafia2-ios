@@ -1,0 +1,4 @@
+# Known builds of pc/mafia2.exe (sha256, profile, status). Every guest address the port hard-codes was checked against
+# each build with tools/check_build_profile.py: the code is the same build at the same addresses.
+31139a089d4bb61f4e777302c38dc7907dccbed3df4b8ca48b1ca93495cd542a  gog           supported (DRM-free)
+3d8b5c505f81e7daebcc8726bfbe00e5c26649bd54ee78ef164c5f26d02d2abd  steam-classic analysis only: the entry point runs Steam's DRM handshake (STEAM_DRM_IPC) before the CRT; the port does not run or bypass it

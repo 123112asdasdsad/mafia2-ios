@@ -42,6 +42,11 @@ func(0x1060, [0x8B, 0x4C, 0x24, 0x04, 0xB8, 0x01, 0x00, 0x00, 0x00, 0xF0, 0x0F, 
 func(0x1070, [0xFF, 0x15] + list(iat(0)) + [0xC3], "import call")
 # 0x401080 fiber proc(main fiber): L: push dword [esp+4]; call [iat1 SwitchToFiber]; jmp L
 func(0x1080, [0xFF, 0x74, 0x24, 0x04, 0xFF, 0x15] + list(iat(1)) + [0xEB, 0xF4], "fiber")
+# 0x401090 rec(n): n nested guest calls, then the host probe (m2test.dll!ProbeSp) records the host stack pointer:
+#   mov ecx,[esp+4]; test ecx,ecx; jz base; dec ecx; push ecx; call rec; add esp,4; ret; base: call [probe]; ret
+IAT2_RVA = 0x1310
+func(0x1090, [0x8B, 0x4C, 0x24, 0x04, 0x85, 0xC9, 0x74, 0x0B, 0x49, 0x51, 0xE8, 0xF1, 0xFF, 0xFF, 0xFF, 0x83, 0xC4, 0x04,
+              0xC3, 0xFF, 0x15] + list(struct.pack("<I", BASE + IAT2_RVA)) + [0xC3], "recursion")
 
 
 def build():
@@ -55,6 +60,12 @@ def build():
     dll_rva = 0x1280
     o = IMP_RVA - TEXT_RVA
     text[o:o + 20] = struct.pack("<IIIII", ilt_rva, 0, 0, dll_rva, IAT_RVA)
+    # second descriptor: m2test.dll!ProbeSp (a test-only import the harness implements); ILT 0x1300, IAT 0x1310
+    text[o + 20:o + 40] = struct.pack("<IIIII", 0x1300, 0, 0, 0x1320, IAT2_RVA)
+    struct.pack_into("<I", text, 0x1300 - TEXT_RVA, 0x1340)
+    struct.pack_into("<I", text, IAT2_RVA - TEXT_RVA, 0x1340)
+    text[0x1320 - TEXT_RVA:0x1320 - TEXT_RVA + 10] = b"m2test.dll"
+    text[0x1340 - TEXT_RVA + 2:0x1340 - TEXT_RVA + 9] = b"ProbeSp"
     for i, h in enumerate(hint_rvas):
         struct.pack_into("<I", text, ilt_rva - TEXT_RVA + 4 * i, h)
         struct.pack_into("<I", text, IAT_RVA - TEXT_RVA + 4 * i, h)
@@ -72,7 +83,7 @@ def build():
     struct.pack_into("<IIIIHHHHHHIIIIHHIIIIII", hdr, opt + 24, 0, BASE, 0x1000, 0x200, 5, 1, 0, 0, 5, 1, 0,
                      0x2000, 0x400, 0, 3, 0, 0x100000, 0x1000, 0x100000, 0x1000, 0, 16)
     # data directories: [1] imports
-    struct.pack_into("<II", hdr, opt + 96 + 8, IMP_RVA, 40)
+    struct.pack_into("<II", hdr, opt + 96 + 8, IMP_RVA, 60)
     sec = opt + 0xE0
     hdr[sec:sec + 8] = b".text\0\0\0"
     struct.pack_into("<IIIIIIHHI", hdr, sec + 8, 0x1000, TEXT_RVA, 0x1000, 0x400, 0, 0, 0, 0, 0xE0000020)

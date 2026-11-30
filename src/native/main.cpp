@@ -527,6 +527,14 @@ int main(int argc, char** argv) {
         Log("TLS callback %08x", R32(cb));
         GuestCall(R32(cb), {g_engine.base, 1, 0});
     }
+    // The Steam Classic build's entry point is a DRM stub: `call <handshake>; push 0x8000dead; call ExitProcess`. The
+    // handshake talks to the Steam client for Windows (STEAM_DRM_IPC) and only it can let the game start. The port
+    // neither emulates nor skips it: such a build stops here with an explanation (re/builds.txt).
+    if (R8(g_engine.entry) == 0xe8 && R8(g_engine.entry + 5) == 0x68 && R32(g_engine.entry + 6) == 0x8000deadu) {
+        StartupFailure("This mafia2.exe is the Steam Classic build. Its entry point first runs Steam's DRM handshake "
+                       "(STEAM_DRM_IPC), which only the Steam client for Windows can answer, so it cannot start here. "
+                       "The port runs the DRM-free GOG build of Mafia II (2010).");
+    }
     Log("entry point %08x", g_engine.entry);
     uint32_t code = GuestCall(g_engine.entry, {});
     // The CRT startup normally leaves through ExitProcess; returning means it gave up.
