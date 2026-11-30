@@ -311,9 +311,13 @@ D3DPRESENT_PARAMETERS ToHost(uint32_t g) {
     p.Flags = R32(g + 44);
     p.FullScreen_RefreshRateInHz = R32(g + 48);
     p.PresentationInterval = R32(g + 52);
-    // Android: the SDL window already covers the screen and exclusive fullscreen has no meaning there.
+    // Android: the SDL window already covers the screen and exclusive fullscreen has no meaning there. Apple: the same
+    // on iOS; on macOS the game stays in its window (exclusive fullscreen took the whole screen, black until the game
+    // showed something); MAFIA2RE_FULLSCREEN restores it there.
 #ifdef __ANDROID__
     const bool windowed = true;
+#elif defined(__APPLE__)
+    const bool windowed = getenv("MAFIA2RE_FULLSCREEN") == nullptr;
 #else
     const bool windowed = getenv("MAFIA2RE_WINDOWED") != nullptr;
 #endif

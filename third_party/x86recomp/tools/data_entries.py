@@ -40,7 +40,8 @@ def main():
             ends[va] = va + int(p[1])
     starts.sort()
 
-    end_set = set(ends.values())  # right after a known function (e.g. a fallback stub after its jmp)
+    end_set = set(ends.values())
+    starts_set = set(starts)  # right after a known function (e.g. a fallback stub after its jmp)
 
     def inside(v):
         i = bisect.bisect_right(starts, v) - 1
@@ -61,12 +62,36 @@ def main():
             return True
         return v % 16 == 0 or code[off - 1] in (0xCC, 0xC3, 0x90) or code[off - 3] == 0xC2 or v in end_set or code[off - 5] == 0xE9 or code[off - 2] == 0xEB
 
+    # MSVC frame prologues: push ebp; mov ebp, esp (55 8B EC) and the hot-patchable mov edi, edi; push ebp (8B FF 55).
+    def prologue(v):
+        off = v - lo
+        return code[off:off + 3] == b"\x55\x8b\xec" or code[off:off + 3] == b"\x8b\xff\x55"
+
+    # Right after a jump table: MSVC puts a switch's table of case addresses at the end of the function, and the next
+    # function follows it directly, neither aligned nor padded. Two code pointers just before the address.
+    def after_table(v):
+        off = v - lo
+        if off < 8:
+            return False
+        a = int.from_bytes(code[off - 4:off], "little")
+        b2 = int.from_bytes(code[off - 8:off - 4], "little")
+        return lo <= a < hi and lo <= b2 < hi
+
     found = set()
+    hidden = 0
     for s in pe.sections:
         data = s.get_data()
         step = 1 if s in code_secs else 4  # immediates in code are unaligned
         for o in range(0, len(data) - 3, step):
             v = int.from_bytes(data[o:o + 4], "little")
+            # A function Ghidra missed or folded into the previous one (e.g. right after that one's jump table, neither
+            # aligned nor after padding) is still referenced: from data (a vtable slot) or from code (`mov [table],
+            # offset f` filling a table at run time). Taken when a frame prologue starts exactly there, or when a jump
+            # table ends right before it.
+            if lo <= v < hi and v not in ends and (prologue(v) or after_table(v)) and v not in found and v not in starts_set:
+                found.add(v)
+                hidden += 1
+                continue
             if lo <= v < hi and v not in ends and not inside(v):
                 if looks_like_start(v):
                     found.add(v)
@@ -87,6 +112,7 @@ def main():
             found.add(v)
             merged += 1
     print(f"{merged} starts inside Ghidra function bodies (merged functions)")
+    print(f"{hidden} referenced entries after a jump table or at a frame prologue")
 
     # Thunk targets: the real function, often never referenced by anything else.
     for v in list(found) + starts:

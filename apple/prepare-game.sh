@@ -39,6 +39,10 @@ export_functions() {  # image, output csv
         -postScript ExportFunctions.java "$ROOT/$2" -deleteProject >/dev/null
 }
 sh apple/export-functions.sh "$GAME" "$PHYSX"
+# Entries Ghidra missed (vtables, callbacks, CRT tables): without them such functions are not generated at all.
+for c in game physxcore nxcooking apex_release apex_clothing apex_destructible apex_emitter apex_iofx apex_particles; do
+    RECOMP_CONFIG=tools/recomp/$c.py "$PY" -I third_party/x86recomp/tools/data_entries.py
+done
 mkdir -p build/recomp/all
 PATH="$DATA/venv/bin:$PATH" sh tools/regen_main.sh
 PATH="$DATA/venv/bin:$PATH" sh tools/regen_main.sh  # the first run discovers more entries (README: run it twice)
