@@ -8,6 +8,7 @@
 #include <SDL2/SDL_vulkan.h>
 #include <d3d9.h>
 #include <pthread.h>
+#include <TargetConditionals.h>
 
 #include <atomic>
 #include <cmath>
@@ -131,6 +132,15 @@ int GraphicsTest() {
 }  // namespace
 
 int main(int argc, char** argv) {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    // iOS: the test image is a resource of the app; results also go to Documents/runtime_smoke.txt
+    static std::string image = std::string(SDL_GetBasePath()) + "test.exe";
+    static char* ios_argv[] = {argv[0], image.data(), nullptr};
+    argc = 2;
+    argv = ios_argv;
+    if (const char* home = getenv("HOME")) freopen((std::string(home) + "/Documents/runtime_smoke.txt").c_str(), "w", stdout);
+    setvbuf(stdout, nullptr, _IOLBF, 0);
+#endif
     if (argc < 2) {
         std::fprintf(stderr, "usage: %s <test.exe> [--no-graphics]\n", argv[0]);
         return 2;

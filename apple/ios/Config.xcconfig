@@ -1,0 +1,36 @@
+// Paths to the native host and its dependencies (apple/build-deps.sh, make -C src/native PLATFORM=ios|iossim).
+M2_DATA = $(HOME)/mafia2-re-data
+M2_PLATFORM[sdk=iphoneos*] = ios
+M2_PLATFORM[sdk=iphonesimulator*] = iossim
+M2_DEPS = $(M2_DATA)/$(M2_PLATFORM)
+M2_DXVK = $(M2_DEPS)/dxvk
+M2_BUILD = $(SRCROOT)/../../build/$(M2_PLATFORM)
+M2_MVK_SLICE[sdk=iphoneos*] = ios-arm64
+M2_MVK_SLICE[sdk=iphonesimulator*] = ios-arm64_x86_64-simulator
+M2_MOLTENVK = $(M2_DATA)/src/MoltenVK/MoltenVK/static/MoltenVK.xcframework/$(M2_MVK_SLICE)/libMoltenVK.a
+
+// Paths are quoted: the checkout may sit in a folder with spaces.
+// The host's own library and the recompiled game (libmafia2game.a: a stub without generated code).
+M2_LIBS = "$(M2_BUILD)/libmafia2core.a" "$(M2_BUILD)/libmafia2game.a" "$(M2_DXVK)/src/d3d9/libdxvk_d3d9_static.a" "$(M2_DXVK)/src/dxso/libdxso.a" "$(M2_DXVK)/src/dxvk/libdxvk.a" "$(M2_DXVK)/src/spirv/libspirv.a" "$(M2_DXVK)/src/vulkan/libvkcommon.a" "$(M2_DXVK)/src/wsi/libwsi.a" "$(M2_DXVK)/src/util/libutil.a" "$(M2_DXVK)/subprojects/libdisplay-info/libdisplay-info.a" "$(M2_DEPS)/lib/libSDL2.a" "$(M2_DEPS)/lib/libSDL2main.a" "$(M2_MOLTENVK)"
+M2_FRAMEWORKS = -framework Metal -framework QuartzCore -framework IOSurface -framework UIKit -framework AVFoundation -framework AudioToolbox -framework CoreAudio -framework GameController -framework CoreHaptics -framework CoreMotion -framework CoreGraphics -framework CoreFoundation -framework Foundation -framework CoreBluetooth -framework OpenGLES
+// -export_dynamic: DXVK finds SDL in the program itself (dlsym); a 32 MiB main thread stack for the engine's frames.
+OTHER_LDFLAGS = $(M2_LIBS) $(M2_FRAMEWORKS) -lc++ -liconv -Wl,-export_dynamic -Wl,-stack_size,0x2000000
+
+SWIFT_OBJC_BRIDGING_HEADER = MafiaII/MafiaII-Bridging-Header.h
+INFOPLIST_FILE = MafiaII/Info.plist
+CODE_SIGN_ENTITLEMENTS = MafiaII/MafiaII.entitlements
+PRODUCT_BUNDLE_IDENTIFIER = com.mafia2re.ios
+PRODUCT_NAME = MafiaII
+IPHONEOS_DEPLOYMENT_TARGET = 17.0
+TARGETED_DEVICE_FAMILY = 1,2
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator
+ARCHS = arm64
+EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64
+SWIFT_VERSION = 5.0
+CODE_SIGN_STYLE = Automatic
+ENABLE_USER_SCRIPT_SANDBOXING = NO
+ENABLE_BITCODE = NO
+DEAD_CODE_STRIPPING = NO
+GENERATE_INFOPLIST_FILE = NO
+// One Mach-O executable (Xcode's debug dylib split would drop -stack_size and -export_dynamic).
+ENABLE_DEBUG_DYLIB = NO
