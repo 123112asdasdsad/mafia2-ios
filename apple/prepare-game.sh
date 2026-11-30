@@ -12,11 +12,11 @@ PHYSX=${2:?folder with PhysXCore_283.dll, NxCooking_283.dll and the APEX dlls}
 P=${3:-ios}
 DATA=${MAFIA2RE_DATA:-$HOME/mafia2-re-data}
 PY=$DATA/venv/bin/python
-# The GOG build (re/target.sha256) or the Steam one (re/target-steam.sha256: the same code at the same addresses,
-# importing steam_api.dll and d3dx9_42.dll directly).
+# Only the DRM-free GOG build (re/target.sha256). The Steam build's entry point runs Steam's DRM handshake
+# (STEAM_DRM_IPC) before the game starts; the port does not circumvent it.
+want=$(cut -d' ' -f1 re/target.sha256)
 have=$(shasum -a 256 "$GAME/pc/mafia2.exe" | cut -d' ' -f1)
-cut -d' ' -f1 re/target.sha256 re/target-steam.sha256 | grep -qx "$have" ||
-    { echo "pc/mafia2.exe is neither the GOG nor the Steam build this port targets (sha256 $have)"; exit 1; }
+[ "$want" = "$have" ] || { echo "pc/mafia2.exe is not the DRM-free GOG build this port targets (sha256 $have)"; exit 1; }
 export MAFIA2RE_EXE="$GAME/pc/mafia2.exe" MAFIA2RE_PHYSXCORE="$PHYSX/PhysXCore_283.dll"
 # the recompiler configs (tools/recomp/*.py) read these image paths
 for n in nxcooking:NxCooking_283 apex_release:APEX_release apex_clothing:APEX_Clothing apex_destructible:APEX_Destructible \

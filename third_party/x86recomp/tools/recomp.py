@@ -1540,6 +1540,10 @@ class FunctionCompiler:
             dst = f"{self.xmm(ins, d)}.f[0]"
             cmp = "<" if base == "minss" else ">"
             return f"{{ float b = {self.f32(ins, s)}; {dst} = ({dst} {cmp} b) ? {dst} : b; }}"
+        if base in ("minsd", "maxsd"):  # x86: the source when either is NaN or both are zero, as minss/maxss
+            dst = f"{self.xmm(ins, d)}.d[0]"
+            cmp = "<" if base == "minsd" else ">"
+            return f"{{ double b = {self.f64(ins, s)}; {dst} = ({dst} {cmp} b) ? {dst} : b; }}"
         if base == "sqrtss":
             return f"{self.xmm(ins, d)}.f[0] = sqrtf({self.f32(ins, s)});"
         if base == "sqrtsd":

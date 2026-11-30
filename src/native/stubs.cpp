@@ -133,12 +133,6 @@ void d_D3DXCompileShader(Ctx* c) {
     Return(c, 0x80004005u, 10);  // E_FAIL
 }
 
-// The Steam build imports D3DX from d3dx9_42 (GOG's from d3dx9_27); the shader compiler is not used by the renderer's
-// precompiled shaders, and the disassembler only feeds debug output: both fail cleanly.
-void d_D3DXDisassembleShader(Ctx* c) {  // (const DWORD* shader, BOOL color, LPCSTR comments, LPD3DXBUFFER* out)
-    if (Arg(c, 3)) W32(Arg(c, 3), 0);
-    Return(c, 0x80004005u, 4);  // E_FAIL
-}
 
 // ---- Winsock (wsock32 by ordinal, ws2_32): started, but no network; every socket call fails as on a machine
 // without a connection, which the game's online features (Sporepedia, sharing) handle on their own ----
@@ -401,8 +395,6 @@ const ImportDef kStubs[] = {
     {"d3dx9_27.dll", "D3DXGetVertexShaderProfile", d_D3DXGetVertexShaderProfile},
     {"d3dx9_27.dll", "D3DXGetPixelShaderProfile", d_D3DXGetPixelShaderProfile},
     {"d3dx9_27.dll", "D3DXCompileShader", d_D3DXCompileShader},
-    {"d3dx9_42.dll", "D3DXCompileShader", d_D3DXCompileShader},          // Steam build
-    {"d3dx9_42.dll", "D3DXDisassembleShader", d_D3DXDisassembleShader},
 };
 ImportRegistrar g_stubs(kStubs);
 

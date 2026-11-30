@@ -11,7 +11,7 @@ one() {
 { printf '%s\n' physxcore:0x10000000 apex_clothing:0x10500000 apex_destructible:0x10600000 apex_release:0x10400000 \
   nxcooking:0x10300000 apex_emitter:0x10700000 apex_iofx:0x10800000 apex_particles:0x10900000 |
 { while read s; do
-    while [ "$(pgrep -c -u "$(id -u)" -x python3)" -ge 4 ]; do sleep 1; done
+    while [ "$(pgrep -u "$(id -u)" -f recomp.py | wc -l)" -ge 4 ]; do sleep 1; done  # (pgrep -c is Linux-only)
     one "$s" &
   done
   wait  # in the same subshell as the jobs: a wait after the pipeline would return at once

@@ -133,7 +133,7 @@ F(GetCPInfo) {  // single-byte code pages only (the CRT asks for 1252/437 while 
 }
 F(GetOEMCP) { Return(c, 437, 0); }
 F(ExitProcess) {
-    Log("ExitProcess(%u)", Arg(c, 0));
+    Log("ExitProcess(%u = %#x) called from %08x", Arg(c, 0), Arg(c, 0), R32(c->esp));  // guest return address
     fflush(nullptr);
     _exit(int(Arg(c, 0)));
 }
