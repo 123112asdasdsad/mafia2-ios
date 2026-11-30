@@ -8,6 +8,7 @@
 #include <SDL2/SDL_vulkan.h>
 #include <d3d9.h>
 #include <pthread.h>
+#include <sys/mman.h>
 #include <TargetConditionals.h>
 
 #include <atomic>
@@ -147,10 +148,25 @@ int main(int argc, char** argv) {
     }
     const bool graphics = !(argc > 2 && std::strcmp(argv[2], "--no-graphics") == 0);
     setenv("MAFIA2RE_WATCHDOG", "0", 1);
+    // The environment the process got: under LiveContainer these are LiveContainer's (entitlements, main stack).
+    std::printf("env  main thread stack %zu KiB, base path %s\n", pthread_get_stacksize_np(pthread_self()) >> 10,
+                SDL_GetBasePath() ? SDL_GetBasePath() : "?");
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    std::printf("env  %llu MiB available before the memory limit\n", (unsigned long long)(M2AvailPhysBytes() >> 20));
+#endif
+    {
+        void* probe = mmap(nullptr, 1ull << 32, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        std::printf("env  4 GiB address window: %s\n", probe == MAP_FAILED ? "NOT available (2 GiB fallback)" : "available");
+        if (probe != MAP_FAILED) munmap(probe, 1ull << 32);
+    }
+    std::fflush(stdout);
 
     InitGuestMemory();
     GuestThread* main_thread = AttachThread(1u << 20);
     Check(main_thread != nullptr, "AttachThread (main)", main_thread != nullptr, 1);
+#ifdef RECOMP_GUEST_BASE_DYNAMIC
+    std::printf("env  guest window at %#llx\n", (unsigned long long)RecompGuestBase);
+#endif
     if (!LoadImage(argv[1], &g_engine, kEngineBase)) {
         std::printf("FAIL LoadImage %s\n", argv[1]);
         return 1;
