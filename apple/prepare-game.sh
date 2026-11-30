@@ -12,9 +12,11 @@ PHYSX=${2:?folder with PhysXCore_283.dll, NxCooking_283.dll and the APEX dlls}
 P=${3:-ios}
 DATA=${MAFIA2RE_DATA:-$HOME/mafia2-re-data}
 PY=$DATA/venv/bin/python
-want=$(cut -d' ' -f1 re/target.sha256)
+# The GOG build (re/target.sha256) or the Steam one (re/target-steam.sha256: the same code at the same addresses,
+# importing steam_api.dll and d3dx9_42.dll directly).
 have=$(shasum -a 256 "$GAME/pc/mafia2.exe" | cut -d' ' -f1)
-[ "$want" = "$have" ] || { echo "pc/mafia2.exe is not the GOG build this port targets (sha256 $have)"; exit 1; }
+cut -d' ' -f1 re/target.sha256 re/target-steam.sha256 | grep -qx "$have" ||
+    { echo "pc/mafia2.exe is neither the GOG nor the Steam build this port targets (sha256 $have)"; exit 1; }
 export MAFIA2RE_EXE="$GAME/pc/mafia2.exe" MAFIA2RE_PHYSXCORE="$PHYSX/PhysXCore_283.dll"
 # the recompiler configs (tools/recomp/*.py) read these image paths
 for n in nxcooking:NxCooking_283 apex_release:APEX_release apex_clothing:APEX_Clothing apex_destructible:APEX_Destructible \
@@ -29,12 +31,7 @@ export_functions() {  # image, output csv
     "$GHIDRA_HOME/support/analyzeHeadless" build/ghidra m2 -import "$1" -overwrite -scriptPath tools/ghidra \
         -postScript ExportFunctions.java "$ROOT/$2" -deleteProject >/dev/null
 }
-export_functions "$MAFIA2RE_EXE" re/decomp/functions.csv
-for c in tools/recomp/physxcore.py tools/recomp/nxcooking.py tools/recomp/apex_*.py; do
-    i=$(basename $c .py)
-    img=$(eval echo \${MAFIA2RE_$(echo $i | tr a-z A-Z):-})
-    [ -n "$img" ] && export_functions "$img" re/decomp/$i/functions.csv
-done
+sh apple/export-functions.sh "$GAME" "$PHYSX"
 mkdir -p build/recomp/all
 PATH="$DATA/venv/bin:$PATH" sh tools/regen_main.sh
 PATH="$DATA/venv/bin:$PATH" sh tools/regen_main.sh  # the first run discovers more entries (README: run it twice)
