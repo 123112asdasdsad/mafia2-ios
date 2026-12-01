@@ -120,7 +120,7 @@ final class LauncherController: UIViewController {
         stack.addArrangedSubview(resHint)
         resolutionChanged()
         segment("Экран", key: "screenMode", ["Широкий кадр", "16:9 с полями", "Растянуть 16:9"], def: 0)
-        segment("Кадры в секунду", key: "fpsChoice", ["30", "60", "Без лимита"], def: 1)
+        segment("Кадры в секунду", key: "fpsLimit4", ["30", "40", "60", "Без лимита"], def: 2)
         toggle("Ровный темп (60 / 40 / 30 по нагрузке и нагреву)", key: "fpsStable", def: true)
         toggle("Снижать кадры при нагреве телефона", key: "thermalCap", def: true)
         toggle("Счётчик кадров и статистика", key: "stats", def: true)
@@ -221,8 +221,8 @@ final class LauncherController: UIViewController {
         let screen = min(2, max(0, d.object(forKey: "screenMode") as? Int ?? 0))
         setenv("MAFIA2RE_WIDE_VIEW", screen == 0 ? "1" : "0", 1)
         setenv("MAFIA2RE_SCREEN_FILL", screen == 2 ? "1" : "0", 1)
-        let limits = ["30", "60", "0"]
-        setenv("MAFIA2RE_FPS_LIMIT", limits[min(2, max(0, d.object(forKey: "fpsChoice") as? Int ?? 1))], 1)
+        let limits = ["30", "40", "60", "0"]  // 40 divides the 120 Hz screen evenly, like 30 and 60
+        setenv("MAFIA2RE_FPS_LIMIT", limits[min(3, max(0, d.object(forKey: "fpsLimit4") as? Int ?? 2))], 1)
         setenv("MAFIA2RE_FPS_STABLE", (d.object(forKey: "fpsStable") as? Bool ?? true) ? "1" : "0", 1)
         setenv("MAFIA2RE_RADAR_CORNER", (d.object(forKey: "radarCorner") as? Int ?? 1) == 1 ? "1" : "0", 1)
         setenv("MAFIA2RE_STATS", (d.object(forKey: "stats") as? Bool ?? true) ? "1" : "0", 1)
