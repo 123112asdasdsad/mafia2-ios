@@ -1813,7 +1813,7 @@ bool QueryIssued(IDirect3DQuery9* q, uint32_t flags) {
 M(IDirect3DQuery9, GetData) {
     // Not timed: up to ~120k calls a second in busy scenes, and two clock reads each showed up in the profile.
     static thread_local uint32_t misses = 0;
-#if M2_MOBILE  // Android and iOS: tiled GPUs, where every extra render pass and query costs
+#ifdef __ANDROID__  // not iOS: without occlusion culling the iPhone drew 4600 objects a frame instead of 2200
     static const bool nowait = SettingInt("query_nowait", 1) != 0;
 #else
     static const bool nowait = SettingInt("query_nowait", 0) != 0;
@@ -1839,7 +1839,7 @@ M(IDirect3DQuery9, GetData) {
     // coronas through walls.
     // On by default on Android: the engine polls each query about once a frame and moves on when it is not ready (no
     // spinning), so "not ready" costs nothing and the coronas stay behind walls.
-#if M2_MOBILE  // Android and iOS: tiled GPUs, where every extra render pass and query costs
+#ifdef __ANDROID__  // not iOS: without occlusion culling the iPhone drew 4600 objects a frame instead of 2200
     static const bool occ_honest_setting = SettingInt("query_occlusion_honest", 1) != 0;
 #else
     static const bool occ_honest_setting = SettingInt("query_occlusion_honest", 0) != 0;
@@ -2001,7 +2001,9 @@ M(IDirect3DDevice9, Present) {
             const double secs = std::chrono::duration<double>(now - win).count();
             if (secs >= 3.0) {
                 const double fps = win_frames / secs;
-                if (fps < limit * 0.9 && limit > 30) {
+                if (fps < 12) {
+                    // a loading screen or a scene change, not a rate the game runs at
+                } else if (fps < limit * 0.9 && limit > 30) {
                     const int down = fps >= 39 ? 40 : 30;
                     if (stable && spare_secs == 0) retry_after = now + std::chrono::seconds(20);
                     Log("fps: %.0f of %d held, pacing at %d", fps, limit, down);
@@ -2715,7 +2717,7 @@ void RtClassify() {
 // The same 32x32 target is also the dummy colour buffer of the shadow map passes (depth 512x512 / 1024x1024 D16):
 // those must be drawn, or the shadow maps stay cleared and light shines through walls.
 bool SkipOcclusionPass() {
-#if M2_MOBILE  // Android and iOS: tiled GPUs, where every extra render pass and query costs
+#ifdef __ANDROID__  // not iOS: without occlusion culling the iPhone drew 4600 objects a frame instead of 2200
     static const bool on = SettingInt("skip_occlusion_pass", 1) != 0;
 #else
     static const bool on = SettingInt("skip_occlusion_pass", 0) != 0;

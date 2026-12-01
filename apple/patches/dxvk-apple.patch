@@ -1,7 +1,7 @@
 From 1f5e337318e3d8e831d93f233b5ad268730821b1 Mon Sep 17 00:00:00 2001
 From: port <port@localhost>
 Date: Mon, 30 Nov 2026 14:54:00 +0100
-Subject: [PATCH 1/8] Apple (macOS/iOS) build of d3d9 native: Darwin compat,
+Subject: [PATCH 1/9] Apple (macOS/iOS) build of d3d9 native: Darwin compat,
  static d3d9, SDL2 from the program, host GIPA
 
 ---
@@ -193,7 +193,7 @@ index d8c0255..1b5af0f 100644
 From 4f315e0bf0d77cc45a1422b3b997c731bcf26ea4 Mon Sep 17 00:00:00 2001
 From: port <port@localhost>
 Date: Mon, 30 Nov 2026 15:02:08 +0100
-Subject: [PATCH 2/8] SDL2 WSI on Apple: drawable size in pixels
+Subject: [PATCH 2/9] SDL2 WSI on Apple: drawable size in pixels
 
 ---
  src/wsi/sdl2/wsi_platform_sdl2_funcs.h | 1 +
@@ -237,7 +237,7 @@ index a1999dd..fbe3ce4 100644
 From 33e71cf4326b5fe36d55e65f1dbe950a9bb11164 Mon Sep 17 00:00:00 2001
 From: DEDSEC <dedsec@Macs-MacBook-Pro.local>
 Date: Mon, 30 Nov 2026 15:18:05 +0100
-Subject: [PATCH 3/8] SDL2 WSI on Apple: find SDL through RTLD_DEFAULT (apps
+Subject: [PATCH 3/9] SDL2 WSI on Apple: find SDL through RTLD_DEFAULT (apps
  loaded as libraries, e.g. LiveContainer)
 
 ---
@@ -306,7 +306,7 @@ index b1c1a99..bc11133 100644
 From 3db07bc1ce811acccd362e01428031b4b81445fa Mon Sep 17 00:00:00 2001
 From: port <port@localhost>
 Date: Mon, 30 Nov 2026 22:00:59 +0100
-Subject: [PATCH 4/8] D3D9 on Apple: shadow samplers share the colour variable,
+Subject: [PATCH 4/9] D3D9 on Apple: shadow samplers share the colour variable,
  depth compare done in the shader (Metal cannot alias bindings)
 
 ---
@@ -395,7 +395,7 @@ index 4da5473..de46f83 100644
 From b755c5f7229dbdfaf944e15fa2e081642ad6c1d9 Mon Sep 17 00:00:00 2001
 From: DEDSEC <dedsec@macs-macbook-pro.home>
 Date: Tue, 1 Dec 2026 01:03:21 +0100
-Subject: [PATCH 5/8] D3D9 on Apple: never begin a pass without attachments
+Subject: [PATCH 5/9] D3D9 on Apple: never begin a pass without attachments
  (Metal loses the device on the 16384x16384x2048 default framebuffer)
 
 A draw with colour writes, depth and stencil all off (Mafia II's occlusion
@@ -451,7 +451,7 @@ index 5b06f30..999bafa 100644
 From 00330d096536c83049859cfd316471f1075e4412 Mon Sep 17 00:00:00 2001
 From: DEDSEC <dedsec@macs-macbook-pro.home>
 Date: Tue, 1 Dec 2026 02:18:24 +0100
-Subject: [PATCH 6/8] D3D9 on Apple: emulated shadow test is percentage-closer
+Subject: [PATCH 6/9] D3D9 on Apple: emulated shadow test is percentage-closer
  filtering with a gather
 
 The emulated depth compare sampled the depth texture with the game's
@@ -546,7 +546,7 @@ index f7fce26..205a7f4 100644
 From 1f2caedcdbaea2eb899c9ddb309fd728ecabc342 Mon Sep 17 00:00:00 2001
 From: DEDSEC <dedsec@Macs-MacBook-Pro.local>
 Date: Tue, 1 Dec 2026 09:35:11 +0100
-Subject: [PATCH 7/8] Apple: DXVK_ASYNC compiles missing pipelines on the
+Subject: [PATCH 7/9] Apple: DXVK_ASYNC compiles missing pipelines on the
  workers and skips their draws
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
@@ -596,7 +596,7 @@ index ec6b214..4357030 100644
 From 54e5ace0f3b1f7b4b8e81728ebac77c544ed9ad4 Mon Sep 17 00:00:00 2001
 From: DEDSEC <dedsec@Macs-MacBook-Pro.local>
 Date: Tue, 1 Dec 2026 11:28:25 +0100
-Subject: [PATCH 8/8] Apple: QoS for DXVK threads (frame threads interactive,
+Subject: [PATCH 8/9] Apple: QoS for DXVK threads (frame threads interactive,
  compiles utility)
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
@@ -631,6 +631,40 @@ index e27c064..831917a 100644
  #else
      ::pthread_setname_np(pthread_self(), posixName.data());
  #endif
+-- 
+2.54.0 (Apple Git-157)
+
+
+From cf566a39c627ee90928dada3cff366e692aed795 Mon Sep 17 00:00:00 2001
+From: DEDSEC <dedsec@macs-macbook-pro.home>
+Date: Tue, 1 Dec 2026 18:57:02 +0100
+Subject: [PATCH 9/9] Apple: one bilinear tap when presenting a frame of 1000
+ lines or more
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ src/dxvk/shaders/dxvk_present_frag_blit.frag | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/src/dxvk/shaders/dxvk_present_frag_blit.frag b/src/dxvk/shaders/dxvk_present_frag_blit.frag
+index 787ccd7..11ea4c6 100644
+--- a/src/dxvk/shaders/dxvk_present_frag_blit.frag
++++ b/src/dxvk/shaders/dxvk_present_frag_blit.frag
+@@ -47,6 +47,14 @@ void main() {
+   vec2 coord = vec2(src_offset) + vec2(src_extent) * i_coord;
+   vec2 nearest = clamp(floor(coord) + 0.5f, lo, hi);
+ 
++  // A frame of 1000 lines or more is scaled by a small factor (1080 -> a phone's 1320): one bilinear tap is as
++  // sharp there, and the 14-tap filter below cost about 4 ms of GPU time a frame at 1920x1080 on an iPhone.
++  if (src_extent.y >= 1000) {
++    o_color = input_to_sc_rgb(tap(clamp(coord, lo, hi)));
++    o_color = sc_rgb_to_output(o_color);
++    return;
++  }
++
+   vec4 color = catmull_rom(clamp(coord, lo, hi));
+ 
+   // Neighbourhood of the nearest source pixel: limits for the filter's overshoot and the base for sharpening.
 -- 
 2.54.0 (Apple Git-157)
 
