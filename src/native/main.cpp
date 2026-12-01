@@ -478,6 +478,11 @@ int main(int argc, char** argv) {
         for (char& ch : dc) ch = ch == ',' ? ';' : ch;
         setenv("DXVK_CONFIG", dc.c_str(), 0);
     }
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    // iPhone: 2 performance + 4 efficiency cores. DXVK starts a compiler thread per core; with background pipeline
+    // compiles (DXVK_ASYNC) three are enough and leave the cores to the game.
+    setenv("DXVK_CONFIG", "dxvk.numCompilerThreads = 3", 0);
+#endif
     // DXVK's compiler thread count and GPL use are internal to it (not queryable without patching): log what we can set;
     // the perf line's "dxvk-shader" thread group shows the real thread count.
     Log("dxvk: %d cpus, DXVK_CONFIG='%s' (numCompilerThreads/GPL unset = DXVK defaults)", int(sysconf(_SC_NPROCESSORS_ONLN)),

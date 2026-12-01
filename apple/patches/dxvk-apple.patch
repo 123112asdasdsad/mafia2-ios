@@ -1,7 +1,7 @@
 From 1f5e337318e3d8e831d93f233b5ad268730821b1 Mon Sep 17 00:00:00 2001
 From: port <port@localhost>
 Date: Mon, 30 Nov 2026 14:54:00 +0100
-Subject: [PATCH 1/7] Apple (macOS/iOS) build of d3d9 native: Darwin compat,
+Subject: [PATCH 1/8] Apple (macOS/iOS) build of d3d9 native: Darwin compat,
  static d3d9, SDL2 from the program, host GIPA
 
 ---
@@ -193,7 +193,7 @@ index d8c0255..1b5af0f 100644
 From 4f315e0bf0d77cc45a1422b3b997c731bcf26ea4 Mon Sep 17 00:00:00 2001
 From: port <port@localhost>
 Date: Mon, 30 Nov 2026 15:02:08 +0100
-Subject: [PATCH 2/7] SDL2 WSI on Apple: drawable size in pixels
+Subject: [PATCH 2/8] SDL2 WSI on Apple: drawable size in pixels
 
 ---
  src/wsi/sdl2/wsi_platform_sdl2_funcs.h | 1 +
@@ -237,7 +237,7 @@ index a1999dd..fbe3ce4 100644
 From 33e71cf4326b5fe36d55e65f1dbe950a9bb11164 Mon Sep 17 00:00:00 2001
 From: DEDSEC <dedsec@Macs-MacBook-Pro.local>
 Date: Mon, 30 Nov 2026 15:18:05 +0100
-Subject: [PATCH 3/7] SDL2 WSI on Apple: find SDL through RTLD_DEFAULT (apps
+Subject: [PATCH 3/8] SDL2 WSI on Apple: find SDL through RTLD_DEFAULT (apps
  loaded as libraries, e.g. LiveContainer)
 
 ---
@@ -306,7 +306,7 @@ index b1c1a99..bc11133 100644
 From 3db07bc1ce811acccd362e01428031b4b81445fa Mon Sep 17 00:00:00 2001
 From: port <port@localhost>
 Date: Mon, 30 Nov 2026 22:00:59 +0100
-Subject: [PATCH 4/7] D3D9 on Apple: shadow samplers share the colour variable,
+Subject: [PATCH 4/8] D3D9 on Apple: shadow samplers share the colour variable,
  depth compare done in the shader (Metal cannot alias bindings)
 
 ---
@@ -395,7 +395,7 @@ index 4da5473..de46f83 100644
 From b755c5f7229dbdfaf944e15fa2e081642ad6c1d9 Mon Sep 17 00:00:00 2001
 From: DEDSEC <dedsec@macs-macbook-pro.home>
 Date: Tue, 1 Dec 2026 01:03:21 +0100
-Subject: [PATCH 5/7] D3D9 on Apple: never begin a pass without attachments
+Subject: [PATCH 5/8] D3D9 on Apple: never begin a pass without attachments
  (Metal loses the device on the 16384x16384x2048 default framebuffer)
 
 A draw with colour writes, depth and stencil all off (Mafia II's occlusion
@@ -451,7 +451,7 @@ index 5b06f30..999bafa 100644
 From 00330d096536c83049859cfd316471f1075e4412 Mon Sep 17 00:00:00 2001
 From: DEDSEC <dedsec@macs-macbook-pro.home>
 Date: Tue, 1 Dec 2026 02:18:24 +0100
-Subject: [PATCH 6/7] D3D9 on Apple: emulated shadow test is percentage-closer
+Subject: [PATCH 6/8] D3D9 on Apple: emulated shadow test is percentage-closer
  filtering with a gather
 
 The emulated depth compare sampled the depth texture with the game's
@@ -546,7 +546,7 @@ index f7fce26..205a7f4 100644
 From 1f2caedcdbaea2eb899c9ddb309fd728ecabc342 Mon Sep 17 00:00:00 2001
 From: DEDSEC <dedsec@Macs-MacBook-Pro.local>
 Date: Tue, 1 Dec 2026 09:35:11 +0100
-Subject: [PATCH 7/7] Apple: DXVK_ASYNC compiles missing pipelines on the
+Subject: [PATCH 7/8] Apple: DXVK_ASYNC compiles missing pipelines on the
  workers and skips their draws
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
@@ -589,6 +589,48 @@ index ec6b214..4357030 100644
          instance = this->createInstance(state, canCreateBasePipeline);
  
          // Unlock here since we may dispatch the pipeline to a worker,
+-- 
+2.54.0 (Apple Git-157)
+
+
+From 54e5ace0f3b1f7b4b8e81728ebac77c544ed9ad4 Mon Sep 17 00:00:00 2001
+From: DEDSEC <dedsec@Macs-MacBook-Pro.local>
+Date: Tue, 1 Dec 2026 11:28:25 +0100
+Subject: [PATCH 8/8] Apple: QoS for DXVK threads (frame threads interactive,
+ compiles utility)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/util/util_env.cpp | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/src/util/util_env.cpp b/src/util/util_env.cpp
+index e27c064..831917a 100644
+--- a/src/util/util_env.cpp
++++ b/src/util/util_env.cpp
+@@ -5,6 +5,8 @@
+ 
+ #ifdef __APPLE__
+ #include <mach-o/dyld.h>
++#include <pthread.h>
++#include <pthread/qos.h>
+ #include <climits>
+ #endif
+ #ifdef __linux__
+@@ -141,6 +143,13 @@ namespace dxvk::env {
+     dxvk::str::strlcpy(posixName.data(), name.c_str(), 16);
+     #ifdef __APPLE__
+     ::pthread_setname_np(posixName.data());  // Darwin: names the calling thread only
++    // Apple: a phone has two performance cores. The threads that carry the frame (command stream, submission,
++    // presentation) run as user-interactive, background pipeline/shader compiles as utility so they keep to the
++    // efficiency cores instead of competing with the game's render thread.
++    if (name.rfind("dxvk-shader", 0) == 0 || name == "dxvk-worker")
++      ::pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
++    else if (name == "dxvk-cs" || name == "dxvk-submit" || name == "dxvk-queue" || name == "dxvk-frame")
++      ::pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+ #else
+     ::pthread_setname_np(pthread_self(), posixName.data());
+ #endif
 -- 
 2.54.0 (Apple Git-157)
 

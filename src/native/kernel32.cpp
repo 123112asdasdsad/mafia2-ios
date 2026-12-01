@@ -901,13 +901,16 @@ K(SetThreadPriority) {
             KObject* o = HandleObject(h);
             if (o && o->type == KType::Thread) pt = static_cast<Thread*>(o)->host_thread;
         }
-        const qos_class_t qos = prio > 0 ? QOS_CLASS_USER_INTERACTIVE : prio == 0 ? QOS_CLASS_USER_INITIATED
-                                                                                 : QOS_CLASS_UTILITY;
+        // HIGHEST (2: the render thread) and TIME_CRITICAL (15: the audio feeder) get the performance cores; the job
+        // workers ask for ABOVE_NORMAL (1) and, made interactive too, crowded the iPhone's two performance cores.
+        const qos_class_t qos = prio >= 2 ? QOS_CLASS_USER_INTERACTIVE : prio == 1 ? QOS_CLASS_USER_INITIATED
+                                : prio == 0 ? QOS_CLASS_DEFAULT : QOS_CLASS_UTILITY;
         int r = -1;
         if (pt && pthread_equal(pt, pthread_self())) r = pthread_set_qos_class_self_np(qos, 0);
         else if (pt) r = pthread_override_qos_class_start_np(pt, qos, 0) ? 0 : -1;
         Log("SetThreadPriority(%d) -> QoS %s on tid %d%s", prio,
-            prio > 0 ? "user-interactive" : prio == 0 ? "user-initiated" : "utility", tid, r == 0 ? "" : " (failed)");
+            prio >= 2 ? "user-interactive" : prio == 1 ? "user-initiated" : prio == 0 ? "default" : "utility", tid,
+            r == 0 ? "" : " (failed)");
         if (tid && (prio == 2 || prio >= 15)) PerfHintAddThread(tid);
         Return(c, 1, 2);
         return;
