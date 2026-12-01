@@ -193,6 +193,17 @@ void OpenDevice() {
     SDL_PauseAudioDevice(g_device, 0);
 }
 
+}  // namespace
+
+// The app left the screen (iOS: locked, home, app switcher): the output stops, and goes on when it is back.
+void SetAudioPaused(bool paused) {
+    if (!g_device) return;
+    SDL_PauseAudioDevice(g_device, paused ? 1 : 0);
+    Log("dsound: output %s", paused ? "paused" : "resumed");
+}
+
+namespace {
+
 uint32_t NewGuest(uint32_t vtable, uint32_t index) {
     uint32_t g = HeapAlloc(16);
     W32(g, vtable);

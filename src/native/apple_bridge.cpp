@@ -31,6 +31,7 @@ extern std::mutex g_present_mutex;
 extern bool g_surface_gone;
 extern SDL_Window* g_sdl_window;
 int GameStateBits();  // m2_script.cpp
+void SetAudioPaused(bool paused);  // dsound.cpp
 void TouchCursor(float x, float y);         // input.cpp
 void TouchMouseButton(int button, bool down);
 void TouchLook(int dx, int dy);
@@ -80,12 +81,20 @@ int m2_stats_text(char* buf, int size) {
 int m2_game_state(void) { return GameStateBits(); }
 
 void m2_surface_gone(void) {  // waits for a present in flight, then holds presents back
-    std::lock_guard<std::mutex> lock(g_present_mutex);
-    g_surface_gone = true;
+    {
+        std::lock_guard<std::mutex> lock(g_present_mutex);
+        if (g_surface_gone) return;
+        g_surface_gone = true;
+    }
+    native::SetAudioPaused(true);
 }
 void m2_surface_ready(void) {
-    std::lock_guard<std::mutex> lock(g_present_mutex);
-    g_surface_gone = false;
+    {
+        std::lock_guard<std::mutex> lock(g_present_mutex);
+        if (!g_surface_gone) return;
+        g_surface_gone = false;
+    }
+    native::SetAudioPaused(false);
 }
 
 static uint32_t WindowId() { return g_sdl_window ? SDL_GetWindowID(g_sdl_window) : 0; }

@@ -1296,6 +1296,111 @@ const DWORD* PsReplace(const DWORD* code) {
     Log("ps_replace: replaced %08x", h);
     return repl.data();
 }
+// Diagnosis (MAFIA2RE_VB_PEEK=<vs fnv hash>): the first vertices of draws with that vertex shader, raw and decoded
+// as the decl of the black stone planters reads them (UBYTE4 x3, FLOAT16_2 texcoord at +12).
+static float HalfToFloat(uint16_t h) {
+    uint32_t s = (h >> 15) & 1, e = (h >> 10) & 31, m = h & 1023;
+    float v = e == 0 ? std::ldexp(float(m), -24) : e == 31 ? INFINITY : std::ldexp(float(m | 1024), int(e) - 25);
+    return s ? -v : v;
+}
+extern std::map<uint32_t, uint32_t> g_shader_hash;
+extern uint32_t g_cur_ps, g_cur_vs;
+void VbPeek(IDirect3DDevice9* dev, INT base, UINT min_index) {
+    static const char* spec = getenv("MAFIA2RE_VB_PEEK");
+    if (!spec) return;
+    static uint32_t want = uint32_t(strtoul(spec, nullptr, 16));
+    static int left = 12;
+    if (left <= 0 || !g_shader_hash.count(g_cur_vs) || g_shader_hash[g_cur_vs] != want) return;
+    --left;
+    IDirect3DVertexBuffer9* vb = nullptr;
+    UINT off = 0, stride = 0;
+    if (FAILED(dev->GetStreamSource(0, &vb, &off, &stride)) || !vb || !stride) return;
+    void* p = nullptr;
+    const UINT at = off + UINT(base + INT(min_index)) * stride;
+    if (SUCCEEDED(vb->Lock(at, stride * 3, &p, D3DLOCK_READONLY)) && p) {
+        const uint8_t* d = static_cast<const uint8_t*>(p);
+        for (int v = 0; v < 3; ++v, d += stride) {
+            std::string hex;
+            char b[8];
+            for (UINT i = 0; i < stride && i < 32; ++i) { snprintf(b, sizeof b, "%02x", d[i]); hex += b; if (i % 4 == 3) hex += ' '; }
+            uint16_t u, w;
+            memcpy(&u, d + 12, 2);
+            memcpy(&w, d + 14, 2);
+            Log("vb_peek: stride %u base %d min %u v%d: %s uv(half@12) %.4f %.4f", stride, base, min_index, v,
+                hex.c_str(), HalfToFloat(u), HalfToFloat(w));
+        }
+        vb->Unlock();
+    }
+    vb->Release();
+    // and the colour texture (s8): its size, mips, LOD, and whether its levels hold anything
+    IDirect3DBaseTexture9* bt = nullptr;
+    if (SUCCEEDED(dev->GetTexture(8, &bt)) && bt) {
+        IDirect3DTexture9* t = nullptr;
+        if (SUCCEEDED(bt->QueryInterface(__uuidof(IDirect3DTexture9), reinterpret_cast<void**>(&t))) && t) {
+            D3DSURFACE_DESC d{};
+            t->GetLevelDesc(0, &d);
+            std::string lv;
+            for (DWORD l = 0; l < t->GetLevelCount(); ++l) {
+                D3DLOCKED_RECT r{};
+                D3DSURFACE_DESC ld{};
+                t->GetLevelDesc(l, &ld);
+                size_t nz = 0, total = 0;
+                if (SUCCEEDED(t->LockRect(l, &r, nullptr, D3DLOCK_READONLY)) && r.pBits) {
+                    const uint8_t* q = static_cast<const uint8_t*>(r.pBits);
+                    total = std::min<size_t>(size_t(r.Pitch) * std::max<UINT>(ld.Height / 4, 1), 65536);
+                    for (size_t i = 0; i < total; ++i) nz += q[i] != 0;
+                    t->UnlockRect(l);
+                }
+                char b[48];
+                snprintf(b, sizeof b, " L%lu %ux%u nz %zu/%zu", (unsigned long)l, ld.Width, ld.Height, nz, total);
+                lv += b;
+            }
+            Log("vb_peek: s8 fmt %08x %ux%u levels %lu lod %lu pool %u usage %lx:%s", unsigned(d.Format), d.Width, d.Height,
+                (unsigned long)t->GetLevelCount(), (unsigned long)t->GetLOD(), unsigned(d.Pool), (unsigned long)d.Usage, lv.c_str());
+            t->Release();
+        }
+        bt->Release();
+    }
+}
+
+// GetAvailableTextureMem: DXVK keeps the device's free memory in 64 bits and hands back its low 32 bits, so on
+// Apple's unified memory (many GB) the game got a wrapped, often small figure and kept textures it streams in late
+// (stone planters, distant buildings) on their black 4x4 placeholder. A card of the game's era: 1 GB by default
+// (setting texture_mem_mb).
+UINT AvailableTextureMem(UINT dxvk) {
+    static const UINT mb = UINT(SettingInt("texture_mem_mb", 1024));
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 3) Log("d3d9: GetAvailableTextureMem: DXVK says %u MB, the game gets %u MB", dxvk >> 20, mb);
+    return mb ? std::min<UINT>(mb, 4000) << 20 : dxvk;
+}
+
+// Diagnosis (MAFIA2RE_VS_REPLACE=<fnv hash>:<file>): that vertex shader is created from the bytecode in the file.
+const DWORD* VsReplace(const DWORD* code) {
+    static const char* spec = getenv("MAFIA2RE_VS_REPLACE");
+    if (!spec || !code) return code;
+    static uint32_t want = 0;
+    static std::vector<DWORD> repl;
+    if (repl.empty()) {
+        char path[512] = {0};
+        if (sscanf(spec, "%x:%511s", &want, path) == 2) {
+            if (FILE* f = fopen(path, "rb")) {
+                DWORD w;
+                while (fread(&w, 4, 1, f) == 1) repl.push_back(w);
+                fclose(f);
+            }
+        }
+        Log("vs_replace: %08x <- %s (%zu dwords)", want, path, repl.size());
+        if (repl.empty()) repl.push_back(0);
+    }
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < 65536; ++i) {
+        h = (h ^ code[i]) * 16777619u;
+        if (code[i] == 0x0000ffff) break;
+    }
+    if (h != want || repl.size() < 2) return code;
+    Log("vs_replace: replaced %08x", h);
+    return repl.data();
+}
 // Diagnosis (MAFIA2RE_NO_SRGB): sRGB texture reads off too.
 DWORD SamplerTweak(uint32_t type, uint32_t value) {
     static const bool no_srgb = getenv("MAFIA2RE_NO_SRGB") != nullptr;

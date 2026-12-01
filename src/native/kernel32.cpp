@@ -30,6 +30,7 @@
 #ifdef __APPLE__
 #include <TargetConditionals.h>
 #include <pthread.h>
+#include <pthread/qos.h>
 #endif
 #include "win.h"
 
@@ -283,6 +284,9 @@ struct Thread : KObject {
     uint32_t exit_code = 259;  // STILL_ACTIVE
     uint32_t id = 0;
     int host_tid = 0;
+#ifdef __APPLE__
+    pthread_t host_thread = nullptr;  // for SetThreadPriority (Darwin has no per-thread nice)
+#endif
 };
 
 uint32_t CurrentTid() { return CurrentThread()->id; }
@@ -802,6 +806,9 @@ K(CreateThread) {
         GuestThread* g = AttachThread(stack);
         tl_thread = t;
         t->host_tid = int(gettid());
+#ifdef __APPLE__
+        t->host_thread = pthread_self();
+#endif
         t->id = g->id;
         id.store(g->id);
         {
@@ -880,6 +887,32 @@ K(SetThreadPriority) {
         KObject* o = HandleObject(h);
         if (o && o->type == KType::Thread) tid = static_cast<Thread*>(o)->host_tid;
     }
+#ifdef __APPLE__
+    // Darwin: setpriority() takes a process, not a thread, and an app may not raise priorities anyway ("not
+    // permitted" for every call on the iPhone), so the engine's audio feeder (TIME_CRITICAL) and render thread
+    // (HIGHEST) ran like any worker and the sound crackled under load. Quality-of-service classes are open to apps:
+    // above normal -> user-interactive, normal -> user-initiated, below -> utility.
+    {
+        pthread_t pt = nullptr;
+        if (h == kCurrentThread) {
+            pt = pthread_self();
+        } else {
+            std::lock_guard<std::mutex> lock(g_kernel_mutex);
+            KObject* o = HandleObject(h);
+            if (o && o->type == KType::Thread) pt = static_cast<Thread*>(o)->host_thread;
+        }
+        const qos_class_t qos = prio > 0 ? QOS_CLASS_USER_INTERACTIVE : prio == 0 ? QOS_CLASS_USER_INITIATED
+                                                                                 : QOS_CLASS_UTILITY;
+        int r = -1;
+        if (pt && pthread_equal(pt, pthread_self())) r = pthread_set_qos_class_self_np(qos, 0);
+        else if (pt) r = pthread_override_qos_class_start_np(pt, qos, 0) ? 0 : -1;
+        Log("SetThreadPriority(%d) -> QoS %s on tid %d%s", prio,
+            prio > 0 ? "user-interactive" : prio == 0 ? "user-initiated" : "utility", tid, r == 0 ? "" : " (failed)");
+        if (tid && (prio == 2 || prio >= 15)) PerfHintAddThread(tid);
+        Return(c, 1, 2);
+        return;
+    }
+#endif
     int nice = prio >= 15 ? -10 : prio <= -15 ? 10 : -2 * prio;  // TIME_CRITICAL / IDLE / -2..2
     if (tid) {
         int r = setpriority(PRIO_PROCESS, id_t(tid), nice);
