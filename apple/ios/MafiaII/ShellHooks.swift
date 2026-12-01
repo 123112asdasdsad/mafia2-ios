@@ -121,6 +121,7 @@ final class LauncherController: UIViewController {
         header("Управление")
         segment("В машине", key: "carControl", ["Джойстик", "Кнопки"], def: 0)
         toggle("Подписи под кнопками", key: "labels", def: true)
+        slider("Размер кнопок", key: "btnScale", min: 0.8, max: 1.4, def: 1.0)
         slider("Чувствительность камеры", key: "camGain", min: 0.4, max: 2.5, def: 1.0)
         slider("Яркость кнопок", key: "opacity", min: 0.25, max: 1.0, def: 0.6)
         toggle("Инверсия камеры по вертикали", key: "invertY", def: false)

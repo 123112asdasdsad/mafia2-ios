@@ -44,7 +44,8 @@ final class TouchOverlay: UIView {
     final class Button {
         let symbol: String, caption: String
         let action: Action
-        let fromRight: Bool, dx: CGFloat, fromBottom: Bool, dy: CGFloat, radius: CGFloat
+        let fromRight: Bool, fromBottom: Bool
+        var dx: CGFloat, dy: CGFloat, radius: CGFloat  // scaled once by the launcher's button size
         let ctx: Ctx
         var center = CGPoint.zero
         var touch: UITouch?
@@ -151,7 +152,7 @@ final class TouchOverlay: UIView {
     private var carButtons: Bool { defaults.integer(forKey: "carControl") == 1 }
     // layout editor
     private var editing = false, editSet = 0
-    private var dragButton: Button?, dragTouch: UITouch?
+    private var dragButton: Button?, dragTouch: UITouch?, dragStick = false
     private static let editSets: [(Ctx, String)] = [(.foot, "Пешком с оружием"), (.fight, "Драка"), (.car, "Машина"), (.menu, "Меню")]
     private var movie = false, moreOpen = false, weaponOpen = false
     private var padConnected = false
@@ -183,7 +184,13 @@ final class TouchOverlay: UIView {
         isOpaque = false
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for b in buttons { makeLayers(b) }
+        let scale = CGFloat(min(1.5, max(0.7, defaults.object(forKey: "btnScale") as? Double ?? 1.0)))
+        for b in buttons {
+            b.radius *= scale
+            b.dx *= scale
+            b.dy *= scale
+            makeLayers(b)
+        }
         stickBase.fillColor = UIColor(white: 0, alpha: 0.18).cgColor
         stickBase.strokeColor = Self.ink.withAlphaComponent(0.5).cgColor
         stickBase.lineWidth = 1.5
@@ -297,6 +304,9 @@ final class TouchOverlay: UIView {
             b.layer.position = b.center
         }
         stickHome = CGPoint(x: inset.left + 140, y: h - inset.bottom - 118)
+        if let f = defaults.array(forKey: "pos|stick") as? [Double], f.count == 2 {  // moved in the layout editor
+            stickHome = CGPoint(x: CGFloat(f[0]) * w, y: CGFloat(f[1]) * h)
+        }
         if stickTouch == nil { stickCenter = stickHome; placeStick(knob: stickHome) }
         CATransaction.commit()
         placeLabel()
@@ -496,6 +506,7 @@ final class TouchOverlay: UIView {
             hintEdit()
         case .editReset:
             for x in buttons { defaults.removeObject(forKey: x.saveKey) }
+            defaults.removeObject(forKey: "pos|stick")
             setNeedsLayout()
         case .editDone:
             editing = false
@@ -600,8 +611,14 @@ final class TouchOverlay: UIView {
         if editing {  // drag a button; the editor's own buttons act
             for t in touches {
                 let p = t.location(in: self)
-                guard let b = buttons.last(where: { visible($0) && $0.hit(p) }) else { continue }
-                if b.ctx.contains(.edit) { press(b, t) } else if dragButton == nil { dragButton = b; dragTouch = t }
+                guard let b = buttons.last(where: { visible($0) && $0.hit(p) }) else {
+                    if dragTouch == nil && !stickBase.isHidden && hypot(p.x - stickHome.x, p.y - stickHome.y) < stickR {
+                        dragStick = true  // the movement stick moves too
+                        dragTouch = t
+                    }
+                    continue
+                }
+                if b.ctx.contains(.edit) { press(b, t) } else if dragTouch == nil { dragButton = b; dragTouch = t }
             }
             applyVisibility(force: true)
             CATransaction.flush()
@@ -634,11 +651,17 @@ final class TouchOverlay: UIView {
         for t in touches {
             let p = t.location(in: self)
             if editing {
-                if t === dragTouch, let b = dragButton {
+                if t === dragTouch {
                     CATransaction.begin()
                     CATransaction.setDisableActions(true)
-                    b.center = p
-                    b.layer.position = p
+                    if let b = dragButton {
+                        b.center = p
+                        b.layer.position = p
+                    } else if dragStick {
+                        stickHome = p
+                        stickCenter = p
+                        placeStick(knob: p)
+                    }
                     CATransaction.commit()
                 }
                 continue
@@ -662,9 +685,14 @@ final class TouchOverlay: UIView {
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         for t in touches {
-            if t === dragTouch, let b = dragButton {
-                defaults.set([Double(b.center.x / bounds.width), Double(b.center.y / bounds.height)], forKey: b.saveKey)
+            if t === dragTouch {
+                if let b = dragButton {
+                    defaults.set([Double(b.center.x / bounds.width), Double(b.center.y / bounds.height)], forKey: b.saveKey)
+                } else if dragStick {
+                    defaults.set([Double(stickHome.x / bounds.width), Double(stickHome.y / bounds.height)], forKey: "pos|stick")
+                }
                 dragButton = nil
+                dragStick = false
                 dragTouch = nil
                 continue
             }
@@ -686,7 +714,7 @@ final class TouchOverlay: UIView {
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         for t in touches {
-            if t === dragTouch { dragButton = nil; dragTouch = nil }
+            if t === dragTouch { dragButton = nil; dragStick = false; dragTouch = nil }
             if let b = buttons.first(where: { $0.touch === t }) { release(b) }
             else if t === stickTouch { releaseStick() }
             else if t === lookTouch { lookTouch = nil }
