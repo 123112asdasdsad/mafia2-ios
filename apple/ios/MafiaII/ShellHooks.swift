@@ -116,6 +116,7 @@ final class LauncherController: UIViewController {
         segment("Экран", key: "screenFill", ["16:9 с полями", "Растянуть на весь экран"], def: 0)
         segment("Кадры в секунду", key: "fpsChoice", ["30", "60", "Без лимита"], def: 1)
         toggle("Ровный темп (60 / 40 / 30 по нагрузке и нагреву)", key: "fpsStable", def: true)
+        toggle("Снижать кадры при нагреве телефона", key: "thermalCap", def: true)
         toggle("Счётчик кадров и статистика", key: "stats", def: true)
         header("Управление")
         segment("В машине", key: "carControl", ["Джойстик", "Кнопки"], def: 0)

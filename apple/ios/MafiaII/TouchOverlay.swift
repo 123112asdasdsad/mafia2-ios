@@ -378,10 +378,15 @@ final class TouchOverlay: UIView {
         unarmed = s & 256 != 0
         fighting = s & 512 != 0
         // a hot phone lowers its clocks: hold a rate it can keep (d3d9.cpp paces to it)
-        switch ProcessInfo.processInfo.thermalState {
-        case .serious: m2_fps_cap(40)
-        case .critical: m2_fps_cap(30)
-        default: m2_fps_cap(0)
+        // (launcher switch "thermalCap": off leaves the rate alone)
+        if defaults.object(forKey: "thermalCap") as? Bool ?? true {
+            switch ProcessInfo.processInfo.thermalState {
+            case .serious: m2_fps_cap(40)
+            case .critical: m2_fps_cap(30)
+            default: m2_fps_cap(0)
+            }
+        } else {
+            m2_fps_cap(0)
         }
         // The game's clock stops in the pause menu, the map and its other screens (m2_script.cpp, bit 32): menu
         // controls while it stands, game controls again as soon as it runs.
