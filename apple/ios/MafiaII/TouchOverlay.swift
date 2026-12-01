@@ -115,8 +115,8 @@ final class TouchOverlay: UIView {
         isMultipleTouchEnabled = true
         backgroundColor = .clear
         isOpaque = false
-        fpsLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        fpsLabel.textColor = UIColor(white: 1, alpha: 0.7)
+        fpsLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        fpsLabel.textColor = UIColor(white: 1, alpha: 0.9)
         fpsLabel.numberOfLines = 0
         fpsLabel.backgroundColor = UIColor(white: 0, alpha: 0.45)
         fpsLabel.isHidden = true  // shown once the host has statistics (setting stats)
@@ -124,7 +124,6 @@ final class TouchOverlay: UIView {
         link = CADisplayLink(target: self, selector: #selector(tick))
         link?.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 15)
         link?.add(to: .main, forMode: .common)
-        padConnected = !GCController.controllers().isEmpty
         NotificationCenter.default.addObserver(self, selector: #selector(padsChanged),
                                                name: .GCControllerDidConnect, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(padsChanged),
@@ -133,10 +132,24 @@ final class TouchOverlay: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    // A listed controller is not proof of one in the hand: iOS lists a "Gamepad MFi" with none connected (seen in the
+    // simulator; on the phone the touch controls never showed). The touch controls hide once a controller is actually
+    // used and come back at the next touch of the screen.
     @objc private func padsChanged() {
-        padConnected = !GCController.controllers().isEmpty
-        if padConnected { releaseAll() }
-        setNeedsDisplay()
+        if padConnected && GCController.controllers().isEmpty {
+            padConnected = false
+            setNeedsDisplay()
+        }
+    }
+
+    private func padInUse() -> Bool {
+        for c in GCController.controllers() {
+            guard let g = c.extendedGamepad else { continue }
+            if g.allButtons.contains(where: { $0.isPressed }) { return true }
+            for stick in [g.leftThumbstick, g.rightThumbstick]
+                where abs(stick.xAxis.value) > 0.4 || abs(stick.yAxis.value) > 0.4 { return true }
+        }
+        return false
     }
 
     // ---- layout ----
@@ -171,6 +184,13 @@ final class TouchOverlay: UIView {
     }
 
     @objc private func tick() {
+        if let parent = superview {  // SDL re-adds its view controller's view over us (ShellHooks.swift)
+            if parent.subviews.last !== self {
+                parent.bringSubviewToFront(self)
+                NSLog("m2 overlay: raised above %@", String(describing: type(of: parent.subviews[parent.subviews.count - 2])))
+            }
+            if frame != parent.bounds { frame = parent.bounds }
+        }
         let s = Int(m2_game_state())
         let before = context, wasHidden = movieHidden
         stateKnown = s & 8 != 0
@@ -188,6 +208,11 @@ final class TouchOverlay: UIView {
             if !gameMode, stickTouch != nil { releaseStick() }
             if inCar && stickRun { setRun(stick: false, button: runButtonHeld) }
         }
+        if !padConnected && padInUse() {
+            padConnected = true
+            releaseAll()
+            setNeedsDisplay()
+        }
         var stats = [CChar](repeating: 0, count: 512)
         if m2_stats_text(&stats, Int32(stats.count)) > 0 {
             let text = String(cString: stats)
@@ -199,6 +224,10 @@ final class TouchOverlay: UIView {
             fpsLabel.isHidden = false
         }
         if context != before || wasHidden != movieHidden { setNeedsDisplay() }
+        // The game owns the main thread and turns the run loop only through SDL_PumpEvents, with a zero timeout: the
+        // run loop never gets to the point where Core Animation commits, so UIKit changes (the buttons, the label)
+        // never reach the screen. Commit them here, from the display link.
+        CATransaction.flush()
     }
 
     // ---- input to the host ----
@@ -283,6 +312,7 @@ final class TouchOverlay: UIView {
 
     // ---- touches ----
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if padConnected { padConnected = false }  // the screen is touched: the touch controls are back
         if movie { showDuringMovieUntil = Date().addingTimeInterval(3); setNeedsDisplay() }
         for t in touches {
             let p = t.location(in: self)

@@ -18,6 +18,8 @@
 #include <cwctype>
 #include <ctime>
 
+#include <SDL2/SDL.h>
+
 #include "win.h"
 
 namespace native {
@@ -147,6 +149,16 @@ F(ExitProcess) {
             }
         }
         Log("ExitProcess: code addresses on the stack:%s", trail.c_str());
+    }
+    // A test aid: MAFIA2RE_HOLD_EXIT=S keeps the window up for S seconds, events pumped, before leaving (the iOS
+    // simulator, whose GPU cannot run the game, then still shows the touch overlay over SDL's view).
+    if (const char* hold = getenv("MAFIA2RE_HOLD_EXIT"); hold && atoi(hold) > 0) {
+        fflush(nullptr);
+        const Uint32 until = SDL_GetTicks() + Uint32(atoi(hold)) * 1000;
+        while (SDL_GetTicks() < until) {
+            SDL_PumpEvents();
+            SDL_Delay(30);
+        }
     }
     fflush(nullptr);
     _exit(int(Arg(c, 0)));

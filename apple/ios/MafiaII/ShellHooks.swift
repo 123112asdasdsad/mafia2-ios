@@ -14,10 +14,12 @@ public func m2IosShellCredit() -> UnsafePointer<CChar>? {
 public func m2IosWindowCreated(_ window: UnsafeMutableRawPointer?, _ view: UnsafeMutableRawPointer?) {
     guard let window else { return }
     let uiWindow = Unmanaged<UIWindow>.fromOpaque(window).takeUnretainedValue()
-    guard let root = uiWindow.rootViewController?.view else { return }
-    let overlay = TouchOverlay(frame: root.bounds)
+    // On the window itself, not on SDL's view: SDL_Metal_CreateView (the Vulkan surface, made later by DXVK) swaps the
+    // view controller's view for its Metal view and drops the old view with everything on it. TouchOverlay.tick keeps
+    // the overlay above the controller's view, which SDL re-adds to the window on top.
+    let overlay = TouchOverlay(frame: uiWindow.bounds)
     overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    root.addSubview(overlay)
+    uiWindow.addSubview(overlay)
     TouchOverlay.shared = overlay
     // Keep the screen awake while the game runs: a game has no touches for minutes during cutscenes.
     UIApplication.shared.isIdleTimerDisabled = true
