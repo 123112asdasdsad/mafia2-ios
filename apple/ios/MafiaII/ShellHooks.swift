@@ -51,6 +51,7 @@ final class LauncherController: UIViewController {
     private let d = UserDefaults.standard
     private let stack = UIStackView()
     private let hint = UILabel()
+    private let resHint = UILabel()
     private var controls: [String: UIControl] = [:]
     private static let ink = UIColor(red: 0.93, green: 0.89, blue: 0.80, alpha: 1)
 
@@ -113,6 +114,11 @@ final class LauncherController: UIViewController {
         hint.numberOfLines = 0
         stack.addArrangedSubview(hint)
         segment("Разрешение", key: "resolution", ["540p", "720p", "1080p"], def: 0)
+        resHint.font = .systemFont(ofSize: 12)
+        resHint.textColor = UIColor(white: 0.6, alpha: 1)
+        resHint.numberOfLines = 0
+        stack.addArrangedSubview(resHint)
+        resolutionChanged()
         segment("Экран", key: "screenFill", ["16:9 с полями", "Растянуть на весь экран"], def: 0)
         segment("Кадры в секунду", key: "fpsChoice", ["30", "60", "Без лимита"], def: 1)
         toggle("Ровный темп (60 / 40 / 30 по нагрузке и нагреву)", key: "fpsStable", def: true)
@@ -160,6 +166,7 @@ final class LauncherController: UIViewController {
         c.addAction(UIAction { [weak self] _ in
             self?.d.set(c.selectedSegmentIndex, forKey: key)
             if key == "preset" { self?.presetChanged() }
+            if key == "resolution" { self?.resolutionChanged() }
         }, for: .valueChanged)
         c.widthAnchor.constraint(greaterThanOrEqualToConstant: 300).isActive = true
         controls[key] = c
@@ -187,6 +194,13 @@ final class LauncherController: UIViewController {
         c.widthAnchor.constraint(greaterThanOrEqualToConstant: 300).isActive = true
         controls[key] = c
         row(text, c)
+    }
+
+    private func resolutionChanged() {
+        let r = min(2, max(0, d.object(forKey: "resolution") as? Int ?? 0))
+        resHint.text = ["540p: ровные 60 кадров в городе (замерено на iPhone 16 Pro Max). Картинка увеличивается до экрана с повышением резкости.",
+                        "720p: чётче, нагрузка на видеокарту в 1,8 раза выше, телефон греется сильнее.",
+                        "1080p: видеокарта iPhone держит в городе 30–40 кадров и быстро греет телефон."][r]
     }
 
     private func presetChanged() {

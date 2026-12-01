@@ -353,11 +353,11 @@ final class TouchOverlay: UIView {
         if b.ctx.contains(.carKeys) { return c == .car && carButtons }
         if b.ctx.contains(.more) { return onFoot(c) && moreOpen }
         if b.ctx.contains(.weap) { return onFoot(c) && moreOpen && weaponOpen }
-        // "Действие" and "Сесть" only while the game offers them (a held button stays). "Сесть" stays visible
-        // until the game has reported a car once on this phone: that signal is not confirmed on a device yet.
+        // "Действие" and "Сесть" only while the game offers them (a held button stays); the launcher's switch
+        // "contextActions" shows them always.
         if contextual && onFoot(c) && b.touch == nil {
             if b.caption == "Действие" && !canAct { return false }
-            if b.caption == "Сесть" && !canEnter && defaults.bool(forKey: "seenEnterCar") { return false }
+            if b.caption == "Сесть" && !canEnter { return false }
         }
         if case .editStart = b.action { return c.contains(.menu) && !c.contains(.scene) }
         return !b.ctx.intersection(c.subtracting([.inMission, .scene])).isEmpty
