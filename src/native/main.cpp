@@ -66,6 +66,9 @@ void Log(const char* fmt, ...) {
 #endif
     va_end(ap);
     if (g_log) {
+        // seconds since start (the log file only; stderr stays as the desktop tools parse it)
+        static const auto t0 = std::chrono::steady_clock::now();
+        fprintf(g_log, "%8.3f ", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
         va_start(ap, fmt);
         vfprintf(g_log, fmt, ap);
         va_end(ap);
@@ -474,15 +477,22 @@ int main(int argc, char** argv) {
     SelectVulkanDriver();
     if (SettingInt("present_stats", 0)) setenv("DXVK_PRESENT_STATS", "1", 0);
     if (std::string hud = Setting("dxvk_hud", ""); !hud.empty()) setenv("DXVK_HUD", hud.c_str(), 1);
-    if (std::string dc = Setting("dxvk_config", ""); !dc.empty()) {
-        for (char& ch : dc) ch = ch == ',' ? ';' : ch;
-        setenv("DXVK_CONFIG", dc.c_str(), 0);
-    }
+    {
+        std::string dxvkcfg = getenv("DXVK_CONFIG") ? getenv("DXVK_CONFIG") : "";
+        if (std::string dc = Setting("dxvk_config", ""); !dc.empty() && dxvkcfg.empty()) {
+            for (char& ch : dc) ch = ch == ',' ? ';' : ch;
+            dxvkcfg = dc;
+        }
 #if defined(__APPLE__) && TARGET_OS_IPHONE
-    // iPhone: 2 performance + 4 efficiency cores. DXVK starts a compiler thread per core; with background pipeline
-    // compiles (DXVK_ASYNC) three are enough and leave the cores to the game.
-    setenv("DXVK_CONFIG", "dxvk.numCompilerThreads = 3", 0);
+        // iPhone: 2 performance + 4 efficiency cores. DXVK starts a compiler thread per core; with background
+        // pipeline compiles (DXVK_ASYNC) three are enough and leave the cores to the game (kept with a user config too).
+        if (dxvkcfg.find("numCompilerThreads") == std::string::npos)
+            dxvkcfg += std::string(dxvkcfg.empty() ? "" : ";") + "dxvk.numCompilerThreads = 3";
 #endif
+        if (!dxvkcfg.empty()) setenv("DXVK_CONFIG", dxvkcfg.c_str(), 1);
+    }
+    Log("env: DXVK_APPLE_SHADOW_FILTERED=%s DXVK_ASYNC=%s", getenv("DXVK_APPLE_SHADOW_FILTERED") ? getenv("DXVK_APPLE_SHADOW_FILTERED") : "0",
+        getenv("DXVK_ASYNC") ? getenv("DXVK_ASYNC") : "0");
     // DXVK's compiler thread count and GPL use are internal to it (not queryable without patching): log what we can set;
     // the perf line's "dxvk-shader" thread group shows the real thread count.
     Log("dxvk: %d cpus, DXVK_CONFIG='%s' (numCompilerThreads/GPL unset = DXVK defaults)", int(sysconf(_SC_NPROCESSORS_ONLN)),

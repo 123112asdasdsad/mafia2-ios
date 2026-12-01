@@ -3,6 +3,7 @@
 // planes are, it allocates them (D3D textures it locks) and hands them back with BinkRegisterFrameBuffers; BinkDoFrame
 // then decodes the current frame into the registered planes, BinkNextFrame advances, BinkWait paces by the frame rate.
 // Audio: not played yet (the audio tracks are skipped); the video clock is the wall clock.
+#include <strings.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -207,6 +208,16 @@ void k_BinkOpen(Ctx* c) {  // HBINK BinkOpen(const char* name, u32 flags)
     if (n <= 0 && vs->duration > 0) n = vs->duration;  // the bink demuxer counts the duration in frames
     if (n <= 0) n = 1000000;
     b->frames = uint32_t(n);
+    // The NVIDIA and 2K logo movies (about 25 s before the menu): one frame long on phones (setting skip_logos).
+    static const bool skip_logos = SettingInt("skip_logos", M2_MOBILE ? 1 : 0) != 0;
+    if (skip_logos) {
+        const char* base = path.c_str();
+        if (const char* sl = strrchr(base, '/')) base = sl + 1;
+        if (!strcasecmp(base, "NVidia_logo.bik") || !strcasecmp(base, "Logos.bik")) {
+            b->frames = 1;
+            Log("BinkOpen: skip_logos, %s cut to 1 frame", base);
+        }
+    }
     AVRational fr = vs->avg_frame_rate.num ? vs->avg_frame_rate : vs->r_frame_rate;
     if (fr.num > 0 && fr.den > 0) {
         b->rate = uint32_t(fr.num);

@@ -122,6 +122,7 @@ final class LauncherController: UIViewController {
         segment("Экран", key: "screenMode", ["Широкий кадр", "16:9 с полями", "Растянуть 16:9"], def: 0)
         segment("Кадры в секунду", key: "fpsLimit5", ["Авто", "30", "40", "60", "Без лимита"], def: 0)
         toggle("Быстрые тени (меньше нагрузка на видеокарту, края теней грубее)", key: "fastShadows", def: false)
+        toggle("Пропускать заставки NVIDIA и 2K", key: "skipLogos", def: true)
         toggle("Ровный темп (60 / 40 / 30 по нагрузке и нагреву)", key: "fpsStable", def: true)
         toggle("Снижать кадры при нагреве телефона", key: "thermalCap", def: true)
         toggle("Счётчик кадров и статистика", key: "stats", def: true)
@@ -228,6 +229,7 @@ final class LauncherController: UIViewController {
         let limits = [res == 2 ? "40" : "60", "30", "40", "60", "0"]
         setenv("MAFIA2RE_FPS_LIMIT", limits[min(4, max(0, d.object(forKey: "fpsLimit5") as? Int ?? 0))], 1)
         if d.bool(forKey: "fastShadows") { setenv("DXVK_APPLE_SHADOW_FILTERED", "1", 1) }
+        setenv("MAFIA2RE_SKIP_LOGOS", (d.object(forKey: "skipLogos") as? Bool ?? true) ? "1" : "0", 1)
         setenv("MAFIA2RE_FPS_STABLE", (d.object(forKey: "fpsStable") as? Bool ?? true) ? "1" : "0", 1)
         setenv("MAFIA2RE_RADAR_CORNER", (d.object(forKey: "radarCorner") as? Int ?? 1) == 1 ? "1" : "0", 1)
         setenv("MAFIA2RE_STATS", (d.object(forKey: "stats") as? Bool ?? true) ? "1" : "0", 1)

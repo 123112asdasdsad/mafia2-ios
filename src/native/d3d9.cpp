@@ -2699,6 +2699,7 @@ D3DSURFACE_DESC g_ds_desc;  // the bound depth buffer (Width 0: none)
 // slowly, so a refresh every 0.1-0.2 s is not visible.
 bool g_rt_is_env = false;    // colour target 0 is a face of a cube texture
 bool g_rt_env_skip = false;  // ... and that face is not drawn this frame
+std::unordered_map<void*, uint64_t> g_env_last;  // cube texture -> last frame all its faces were bound (render thread)
 std::unordered_map<void*, uint32_t> g_env_binds;  // cube texture -> faces bound this frame (render thread only)
 int EnvFacesPerFrame() {
 #if M2_MOBILE  // Android and iOS: tiled GPUs, where every extra render pass and query costs
@@ -2764,8 +2765,15 @@ void RtTrack(uint32_t index, IDirect3DSurface9* s) {
     if (g_rt_is_env) {
         const int per = EnvFacesPerFrame();
         if (per < 6) {
+            // Only a cube drawn every frame goes round-robin. A new cube, or one coming back after a gap (a
+            // character's reflection cube when it comes into view, after a load or a cutscene), gets all six faces
+            // drawn and cleared: a face it skipped stayed black, and characters lit by that cube went dark.
+            const uint64_t f = g_frames.load(std::memory_order_relaxed);
+            auto it = g_env_last.try_emplace(cube, ~uint64_t(0)).first;
+            const bool steady = it->second != ~uint64_t(0) && it->second + 1 >= f;
             const uint32_t idx = g_env_binds[cube]++;  // the k-th face of this cube bound this frame
-            g_rt_env_skip = int((idx + g_frames.load(std::memory_order_relaxed)) % 6) >= per;
+            g_rt_env_skip = steady && int((idx + f) % 6) >= per;
+            if (idx == 5) it->second = f;
         }
     }
     RtClassify();
@@ -2861,6 +2869,7 @@ void DsTrack(IDirect3DSurface9* s) {
 }
 void EnvFrameReset() {
     g_env_binds.clear();
+    if (g_env_last.size() > 64) g_env_last.clear();
     if (!g_shadow_order.empty()) {
         Log("d3d9: shadow passes this frame:%s; shared maps %zu", g_shadow_order.c_str(), g_shadow_shared.size());
         g_shadow_order.clear();
@@ -2873,7 +2882,12 @@ bool RtSkip(uint32_t prims) {
     ++g_frame_draws;
     if (g_rt_is_shadow) ++g_frame_shadow_draws;
     // The same draws also come in a 640x360 colour pass (after loads, in cutscenes), where they stall the GPU too.
-    if (g_cur_ps_slow) return true;
+    // skip_depth_ps drops the slow shader in the depth prepass (and small passes) it was meant for, not everywhere
+    if (g_cur_ps_slow && !(g_rt_is_depth || g_rt_is_small)) {
+        static int n = 0;
+        if (n++ < 8) Log("d3d9: slow depth ps drawn outside its pass (kept): rt %s", g_rt_key.c_str());
+    }
+    if (g_cur_ps_slow && (g_rt_is_depth || g_rt_is_small)) return true;
     if (g_cur_ps_skip) return true;
     if (g_rt_env_skip) { g_env_skipped.fetch_add(1, std::memory_order_relaxed); return true; }  // a cube face that is not this frame's (env_faces_per_frame)
     if (g_rt_is_shadow && g_ds_shadow_skip) { g_shadow_skipped.fetch_add(1, std::memory_order_relaxed); return true; }  // shadow_far_every
