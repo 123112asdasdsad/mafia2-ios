@@ -175,10 +175,48 @@ static void ApplyCityDensity() {
     }
 }
 
+// Draw distance below the PC's lowest. The geometry-detail setter (f_00b50100) ends in f_00b43d40(option 0x16, scale):
+// the LOD distance scale, 1.0 at "low" (1.3 / 1.6 above). Setting lod_scale_pct (iOS default 70, 0 = leave the
+// game's value) writes a smaller one after the game has set its own: fewer objects for the game's renderer to walk,
+// which is where a phone's frame goes (render thread: 73% recompiled renderer code).
+static std::atomic<uint32_t> g_video_options_this{0}, g_video_options_gen{0};
+extern "C" void M2NoteVideoOptions(uint32_t self) {  // m2_imports.cpp Hook_SetGeometryDetail
+    g_video_options_this.store(self, std::memory_order_relaxed);
+    g_video_options_gen.fetch_add(1, std::memory_order_relaxed);
+}
+static void ApplyLodScale(Ctx* c) {
+#if defined(__APPLE__) && M2_MOBILE
+    static const int pct = SettingInt("lod_scale_pct", 70);
+#else
+    static const int pct = SettingInt("lod_scale_pct", 0);
+#endif
+    if (pct <= 0) return;
+    static uint32_t done_gen = 0;
+    static uint64_t wait_until = 0;
+    const uint32_t gen = g_video_options_gen.load(std::memory_order_relaxed);
+    const uint32_t self = g_video_options_this.load(std::memory_order_relaxed);
+    if (!self || gen == done_gen) return;
+    const uint64_t frame = g_frames.load(std::memory_order_relaxed);
+    if (!wait_until) wait_until = frame + 30;  // after the setter (and the ones that follow it) have run
+    if (frame < wait_until) return;
+    wait_until = 0;
+    done_gen = gen;
+    const float scale = float(pct) / 100.0f;
+    uint32_t bits;
+    memcpy(&bits, &scale, 4);
+    GuestCallFrom(c, 0x00b43d40u, {0x16u, bits}, self);
+    Log("video option LOD distance scale -> %.2f (setting lod_scale_pct)", scale);
+}
+
 // The main thread's game tick: no Lua on the stack here, so a chunk can run on the main state.
 extern "C" void Hook_GameTick(Ctx* c) {
     t_tick_thread = true;
     uint64_t frame = g_frames.load(std::memory_order_relaxed);
+    if (!t_inside) {
+        t_inside = true;
+        ApplyLodScale(c);
+        t_inside = false;
+    }
     if (frame < g_next_check || t_inside) return;
     g_next_check = frame + 4;  // the touch controls follow the game within a few frames
     ApplyCityDensity();

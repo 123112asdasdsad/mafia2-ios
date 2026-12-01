@@ -76,7 +76,12 @@ MIN_OS := $(if $(filter macos,$(PLATFORM)),-mmacosx-version-min=13.0,$(if $(filt
 # Apple A14/M1 and newer: ARMv8.4 with RCpc (LDAPR for the TSO acquire loads) and LSE atomics.
 TARGET_FLAGS := -arch arm64 -isysroot $(SDKROOT) $(MIN_OS) -mcpu=apple-m1 -include darwin_compat.h
 RECOMP_OPT := -O2
-TSO ?= 1
+# The x86 ordering of guest memory accesses (LDAPR/STLR for every load and store) is what the recompiled renderer
+# pays most for: macOS bench, first mission, TSO=0: render thread 4.1 ms of CPU a frame instead of 5.6-6.6, all
+# threads 11.3 ms instead of 17.6-22.4. The iPhone build (two performance cores, the frame is CPU-bound) is built
+# without it; make TSO=1 brings it back if lock-free code of the game misbehaves. Delete $(OUT)/gen and genx after
+# changing it: the flag is not a dependency.
+TSO ?= $(if $(filter ios,$(PLATFORM)),0,1)
 RECOMP_EXTRA := $(if $(filter 1,$(TSO)),-DRECOMP_TSO)
 DEP_INCLUDES := -I$(APPLE_DEPS)/include
 DXVK_BUILD ?= $(APPLE_DEPS)/dxvk

@@ -599,7 +599,12 @@ static void ForceVideoOption(Ctx* c, const char* key, const int (&by_detail)[3],
 }
 extern "C" void Hook_SetAmbientOcclusion(Ctx* c) { ForceVideoOption(c, "game_ao", {0, 0, 1}, "ambient occlusion"); }
 extern "C" void Hook_SetShadowQuality(Ctx* c) { ForceVideoOption(c, "game_shadows", {0, 1, 2}, "shadow quality"); }
-extern "C" void Hook_SetGeometryDetail(Ctx* c) { ForceVideoOption(c, "game_geometry", {0, 1, 2}, "geometry detail"); }
+// The object whose LOD scale option (0x16) the geometry-detail setter writes; m2_script.cpp applies lod_scale_pct.
+extern "C" void M2NoteVideoOptions(uint32_t self);
+extern "C" void Hook_SetGeometryDetail(Ctx* c) {
+    ForceVideoOption(c, "game_geometry", {0, 1, 2}, "geometry detail");
+    M2NoteVideoOptions(c->ecx);
+}
 
 // f_0173db90 (renderer setup, thiscall): `if (device->gpu_count > 1) flags &= ~0x0c` switches off the game's shadow
 // map cache for SLI/CrossFire. The count (device + 0x2040) comes from NvAPI or, for an ATI adapter, from a helper
