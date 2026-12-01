@@ -39,9 +39,11 @@ uint32_t Eval(Ctx* c, uint32_t L, const std::string& src, std::string& out) {
 // sits in a vehicle (GetOwner returns something other than the player).
 const char kStateChunk[] = R"(local p = game and game.game and game.game:GetActivePlayer()
 if not p then return "0|" end
+local tok, t = pcall(game.game.GetMissionTime, game.game)
+local ts = "|t=" .. (tok and tostring(t) or "?")
 local ok, o = pcall(p.GetOwner, p)
-if ok and o ~= nil and o ~= p then return "3|" .. tostring(o) end
-return "1|" .. tostring(ok) .. ":" .. tostring(o))";
+if ok and o ~= nil and o ~= p then return "3|" .. tostring(o) .. ts end
+return "1|" .. tostring(ok) .. ":" .. tostring(o) .. ts)";
 
 // Logged once per run when the player first exists: which methods the wrappers have, to check the state chunk.
 const char kProbeChunk[] = R"(local p = game.game:GetActivePlayer()
@@ -65,6 +67,8 @@ return table.concat(out, "\n"))";
 
 std::atomic<int> g_state{0};  // bits for nativeGameState: 1 player, 2 in a vehicle, 8 the state chunk works
 std::string g_last_state;
+bool g_last_paused = false;
+std::atomic<uint64_t> g_state_frame{0};  // the frame the state was last read on
 bool g_probed = false;
 
 // Runs the state chunk on L; publishes the result only when `publish` (L is the state that has the player).
@@ -74,10 +78,24 @@ int UpdateState(Ctx* c, uint32_t L, bool publish = true) {
     int bits = 0;
     if (status == 0) bits = 8 | ((out.size() && out[0] == '1') ? 1 : 0) | ((out.size() && out[0] == '3') ? 3 : 0);
     if (!publish) return bits;
+    // The mission clock stands still while the game is paused (pause menu, map, settings): 32 for the touch controls.
+    const uint64_t frame = g_frames.load(std::memory_order_relaxed);
+    const size_t tpos = out.find("|t=");
+    const std::string clock = tpos == std::string::npos ? std::string() : out.substr(tpos + 3);
+    static std::string s_clock;
+    static uint64_t s_clock_frame = 0;
+    if (clock != s_clock) {
+        s_clock = clock;
+        s_clock_frame = frame;
+    }
+    if ((bits & 1) && !clock.empty() && clock != "?" && frame - s_clock_frame > 40) bits |= 32;
+    g_state_frame.store(frame, std::memory_order_relaxed);
     g_state.store(bits, std::memory_order_relaxed);
-    if (out != g_last_state) {
-        Log("player state: status %u: %.200s", status, out.c_str());
-        g_last_state = out;
+    const std::string shown = tpos == std::string::npos ? out : out.substr(0, tpos);
+    if (shown != g_last_state || ((bits & 32) != 0) != g_last_paused) {
+        Log("player state: status %u: %.200s%s", status, shown.c_str(), bits & 32 ? " (paused)" : "");
+        g_last_state = shown;
+        g_last_paused = (bits & 32) != 0;
     }
     if ((bits & 1) && !g_probed) {
         g_probed = true;
@@ -160,7 +178,7 @@ extern "C" void Hook_GameTick(Ctx* c) {
     t_tick_thread = true;
     uint64_t frame = g_frames.load(std::memory_order_relaxed);
     if (frame < g_next_check || t_inside) return;
-    g_next_check = frame + 15;
+    g_next_check = frame + 4;  // the touch controls follow the game within a few frames
     ApplyCityDensity();
     // The game runs several Lua states from this thread in turn. Each main thread seen is a candidate once it has
     // existed ~10 s; the one whose chunk finds a player is used from then on, while it stays alive.
@@ -222,8 +240,12 @@ extern "C" void Hook_GameTick(Ctx* c) {
 
 namespace native {
 extern std::atomic<int> g_movies_open, g_menu_videos_open;
-int GameStateBits() {  // as nativeGameState: 1 player, 2 vehicle, 4 movie, 8 known; 16 a menu background plays
-    return g_state.load(std::memory_order_relaxed) | (g_movies_open.load(std::memory_order_relaxed) > 0 ? 4 : 0) |
+int GameStateBits() {  // as nativeGameState: 1 player, 2 vehicle, 4 movie, 8 known; 16 a menu background plays;
+                       // 32 the game is paused (its clock stopped, or its tick stopped reading the state)
+    int st = g_state.load(std::memory_order_relaxed);
+    const uint64_t f = g_frames.load(std::memory_order_relaxed), sf = g_state_frame.load(std::memory_order_relaxed);
+    if ((st & 1) && sf && f > sf + 30) st |= 32;
+    return st | (g_movies_open.load(std::memory_order_relaxed) > 0 ? 4 : 0) |
            (g_menu_videos_open.load(std::memory_order_relaxed) > 0 ? 16 : 0);
 }
 }

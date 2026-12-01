@@ -43,6 +43,8 @@ final class TouchOverlay: UIView {
         let ctx: Ctx
         var center = CGPoint.zero
         var touch: UITouch?
+        var latched = false  // a toggle that is on (aim, run): drawn pressed, its key/button held
+        var isToggle: Bool { if case .mouse(let m) = action { return m == 3 } ; return caption == "Бег" }
         let layer = CAShapeLayer()
         let icon = CALayer()
         let text = CATextLayer()
@@ -105,7 +107,7 @@ final class TouchOverlay: UIView {
         Button("arrow.uturn.backward", "Назад", .key(SC.escape), right: true, 150, bottom: true, 54, 23, .menu),
         Button("play.fill", "В игру", .toGame, right: true, 70, bottom: false, 40, 22, [.menu, .inMission]),
         // movies
-        Button("forward.end.fill", "Пропустить", .skip, right: true, 70, bottom: true, 70, 32, .movie),
+        Button("forward.end.fill", "Пропустить", .skip, right: true, 74, bottom: true, 64, 34, .movie),
     ]
 
     // settings (UserDefaults)
@@ -117,6 +119,7 @@ final class TouchOverlay: UIView {
 
     // situation (m2_game_state)
     private var gameMode = false, inCar = false, manualCar = false, stateKnown = false, lastPlayer = false
+    private var lastPaused = false
     private var movie = false, moreOpen = false, weaponOpen = false
     private var padConnected = false
 
@@ -217,7 +220,7 @@ final class TouchOverlay: UIView {
     }
 
     private func paint(_ b: Button) {
-        let pressed = b.touch != nil
+        let pressed = b.touch != nil || b.latched
         let o = opacity
         b.layer.fillColor = UIColor(white: 0, alpha: pressed ? 0.6 : 0.32 * o + 0.1).cgColor
         b.layer.strokeColor = Self.ink.withAlphaComponent(pressed ? 1 : o).cgColor
@@ -317,6 +320,13 @@ final class TouchOverlay: UIView {
         }
         inCar = stateKnown ? s & 2 != 0 : manualCar
         movie = s & 4 != 0
+        // The game's clock stops in the pause menu, the map and its other screens (m2_script.cpp, bit 32): menu
+        // controls while it stands, game controls again as soon as it runs.
+        let paused = player && s & 32 != 0
+        if paused != lastPaused {
+            lastPaused = paused
+            if player { gameMode = !paused }
+        }
         if let forced = ProcessInfo.processInfo.environment["M2_OVERLAY_CTX"] {  // test aid (simulator screenshots)
             gameMode = forced != "menu"; inCar = forced == "car"; movie = forced == "movie"
             weaponOpen = forced == "car"; moreOpen = forced == "foot"
@@ -343,9 +353,18 @@ final class TouchOverlay: UIView {
         moreOpen = false
         weaponOpen = false
         for b in buttons where b.touch != nil && !visible(b) { release(b) }
+        unlatch(where: { !self.visible($0) })
         if !(context == .foot || context == .car), stickTouch != nil { releaseStick() }
         if inCar && stickRun { setRun(stick: false, button: runButtonHeld) }
         if context.contains(.menu) { m2_cursor_unknown() }
+    }
+
+    private func unlatch(where cond: (Button) -> Bool) {
+        for b in buttons where b.latched && cond(b) {
+            b.latched = false
+            if case .mouse(let m) = b.action { m2_touch_button(Int32(m), 0) } else { setRun(stick: stickRun, button: false) }
+            paint(b)
+        }
     }
 
     // ---- input to the host ----
@@ -353,6 +372,18 @@ final class TouchOverlay: UIView {
     private func tapKey(_ sc: Int) {
         key(sc, true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { self.key(sc, false) }
+    }
+
+    // The logos (NVIDIA, 2K...), the intro and other movies: Esc, as on the PC; a movie still playing after that
+    // gets Enter too.
+    private var lastSkip = Date.distantPast
+    private func skipMovie() {
+        guard Date().timeIntervalSince(lastSkip) > 0.3 else { return }
+        lastSkip = Date()
+        tapKey(SC.escape)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            if m2_game_state() & 4 != 0 { self.tapKey(SC.enter) }
+        }
     }
 
     private func press(_ b: Button, _ t: UITouch) {
@@ -365,16 +396,21 @@ final class TouchOverlay: UIView {
         case .weaponRow:
             weaponOpen.toggle(); moreOpen = false
         case .skip:
-            tapKey(SC.enter)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {  // a movie that Enter does not end: Esc
-                if m2_game_state() & 4 != 0 { self.tapKey(SC.escape) }
-            }
+            skipMovie()
         case .toGame:
             gameMode = true
         case .pause:
             key(SC.escape, true)
+        case .mouse(let m) where b.isToggle:  // aim: one tap on, one tap off
+            b.latched.toggle()
+            m2_touch_button(Int32(m), b.latched ? 1 : 0)
+            paint(b)
         case .mouse(let m):
             m2_touch_button(Int32(m), 1)
+        case .key where b.isToggle:  // run: one tap on, one tap off
+            b.latched.toggle()
+            setRun(stick: stickRun, button: b.latched)
+            paint(b)
         case .key(let k):
             if b.ctx.contains(.weap) { weaponOpen = false }
             if k == SC.f && !stateKnown { manualCar.toggle() }  // the game cannot tell: guess
@@ -394,6 +430,8 @@ final class TouchOverlay: UIView {
             releaseAll()
             gameMode = false
             situationChanged()
+        case .mouse where b.isToggle, .key where b.isToggle:
+            break
         case .mouse(let m):
             m2_touch_button(Int32(m), 0)
         case .key(let k):
@@ -446,6 +484,7 @@ final class TouchOverlay: UIView {
     private func releaseAll() {
         for b in buttons where b.touch != nil { release(b) }
         if stickTouch != nil { releaseStick() }
+        unlatch(where: { _ in true })
         setRun(stick: false, button: false)
         lookTouch = nil
         applyVisibility(force: true)
@@ -464,7 +503,10 @@ final class TouchOverlay: UIView {
                 stickTouch = t
                 stickCenter = p  // the stick appears under the thumb
                 updateStick(p)
-            } else if lookTouch == nil && !c.contains(.movie) {
+            } else if c.contains(.movie) {
+                haptic.impactOccurred()
+                skipMovie()  // anywhere on the screen during a movie
+            } else if lookTouch == nil {
                 lookTouch = t
                 lookLast = p
                 lookStart = p

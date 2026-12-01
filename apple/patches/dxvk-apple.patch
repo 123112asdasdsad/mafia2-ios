@@ -1,7 +1,7 @@
 From 1f5e337318e3d8e831d93f233b5ad268730821b1 Mon Sep 17 00:00:00 2001
 From: port <port@localhost>
 Date: Mon, 30 Nov 2026 14:54:00 +0100
-Subject: [PATCH 1/6] Apple (macOS/iOS) build of d3d9 native: Darwin compat,
+Subject: [PATCH 1/7] Apple (macOS/iOS) build of d3d9 native: Darwin compat,
  static d3d9, SDL2 from the program, host GIPA
 
 ---
@@ -193,7 +193,7 @@ index d8c0255..1b5af0f 100644
 From 4f315e0bf0d77cc45a1422b3b997c731bcf26ea4 Mon Sep 17 00:00:00 2001
 From: port <port@localhost>
 Date: Mon, 30 Nov 2026 15:02:08 +0100
-Subject: [PATCH 2/6] SDL2 WSI on Apple: drawable size in pixels
+Subject: [PATCH 2/7] SDL2 WSI on Apple: drawable size in pixels
 
 ---
  src/wsi/sdl2/wsi_platform_sdl2_funcs.h | 1 +
@@ -237,7 +237,7 @@ index a1999dd..fbe3ce4 100644
 From 33e71cf4326b5fe36d55e65f1dbe950a9bb11164 Mon Sep 17 00:00:00 2001
 From: DEDSEC <dedsec@Macs-MacBook-Pro.local>
 Date: Mon, 30 Nov 2026 15:18:05 +0100
-Subject: [PATCH 3/6] SDL2 WSI on Apple: find SDL through RTLD_DEFAULT (apps
+Subject: [PATCH 3/7] SDL2 WSI on Apple: find SDL through RTLD_DEFAULT (apps
  loaded as libraries, e.g. LiveContainer)
 
 ---
@@ -306,7 +306,7 @@ index b1c1a99..bc11133 100644
 From 3db07bc1ce811acccd362e01428031b4b81445fa Mon Sep 17 00:00:00 2001
 From: port <port@localhost>
 Date: Mon, 30 Nov 2026 22:00:59 +0100
-Subject: [PATCH 4/6] D3D9 on Apple: shadow samplers share the colour variable,
+Subject: [PATCH 4/7] D3D9 on Apple: shadow samplers share the colour variable,
  depth compare done in the shader (Metal cannot alias bindings)
 
 ---
@@ -395,7 +395,7 @@ index 4da5473..de46f83 100644
 From b755c5f7229dbdfaf944e15fa2e081642ad6c1d9 Mon Sep 17 00:00:00 2001
 From: DEDSEC <dedsec@macs-macbook-pro.home>
 Date: Tue, 1 Dec 2026 01:03:21 +0100
-Subject: [PATCH 5/6] D3D9 on Apple: never begin a pass without attachments
+Subject: [PATCH 5/7] D3D9 on Apple: never begin a pass without attachments
  (Metal loses the device on the 16384x16384x2048 default framebuffer)
 
 A draw with colour writes, depth and stencil all off (Mafia II's occlusion
@@ -451,7 +451,7 @@ index 5b06f30..999bafa 100644
 From 00330d096536c83049859cfd316471f1075e4412 Mon Sep 17 00:00:00 2001
 From: DEDSEC <dedsec@macs-macbook-pro.home>
 Date: Tue, 1 Dec 2026 02:18:24 +0100
-Subject: [PATCH 6/6] D3D9 on Apple: emulated shadow test is percentage-closer
+Subject: [PATCH 6/7] D3D9 on Apple: emulated shadow test is percentage-closer
  filtering with a gather
 
 The emulated depth compare sampled the depth texture with the game's
@@ -539,6 +539,56 @@ index f7fce26..205a7f4 100644
      }
      else if (depthCompare) {
        if (explicitLod)
+-- 
+2.54.0 (Apple Git-157)
+
+
+From 1f2caedcdbaea2eb899c9ddb309fd728ecabc342 Mon Sep 17 00:00:00 2001
+From: DEDSEC <dedsec@Macs-MacBook-Pro.local>
+Date: Tue, 1 Dec 2026 09:35:11 +0100
+Subject: [PATCH 7/7] Apple: DXVK_ASYNC compiles missing pipelines on the
+ workers and skips their draws
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/dxvk/dxvk_graphics.cpp | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/src/dxvk/dxvk_graphics.cpp b/src/dxvk/dxvk_graphics.cpp
+index ec6b214..4357030 100644
+--- a/src/dxvk/dxvk_graphics.cpp
++++ b/src/dxvk/dxvk_graphics.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ #include <iomanip>
+ 
+ #include "../util/util_time.h"
+@@ -1014,6 +1015,25 @@ namespace dxvk {
+         // Keep pipeline object locked, at worst we're going to stall
+         // a state cache worker and the current thread needs priority.
+         bool canCreateBasePipeline = this->canCreateBasePipeline(state);
++
++        // Apple (no pipeline libraries on MoltenVK): with DXVK_ASYNC=1 a pipeline that is not there yet is
++        // compiled by the workers while its draws are skipped, instead of stalling the frame for the Metal
++        // compile (hundreds of milliseconds on a phone). The instance starts without handles; compilePipeline
++        // fills in the optimized one, and until then the caller sees VK_NULL_HANDLE and drops the draw.
++        static const bool async = [] {
++          const char* v = std::getenv("DXVK_ASYNC");
++          return v && v[0] == '1';
++        }();
++
++        if (async && !canCreateBasePipeline) {
++          instance = &(*m_pipelines.emplace(state, VK_NULL_HANDLE, VK_NULL_HANDLE));
++          m_stats->numGraphicsPipelines += 1;
++          lock.unlock();
++          m_workers->compileGraphicsPipeline(this, state, DxvkPipelinePriority::High);
++          this->writePipelineStateToCache(state);
++          return std::make_pair(VK_NULL_HANDLE, DxvkGraphicsPipelineType::FastPipeline);
++        }
++
+         instance = this->createInstance(state, canCreateBasePipeline);
+ 
+         // Unlock here since we may dispatch the pipeline to a worker,
 -- 
 2.54.0 (Apple Git-157)
 

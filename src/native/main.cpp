@@ -460,6 +460,9 @@ int main(int argc, char** argv) {
     if (Setting("fps_limit", "").empty()) setenv("MAFIA2RE_FPS_LIMIT", "60", 0);
     // MoltenVK compiles Metal pipelines on several threads at once (DXVK asks for many when a new area streams in).
     setenv("MVK_CONFIG_SHOULD_MAXIMIZE_CONCURRENT_COMPILATION", "1", 0);
+    // New pipelines compile in the background while their draws are skipped (DXVK fork: dxvk_graphics.cpp):
+    // a Metal pipeline compile stalled the frame for 150-1900 ms on the iPhone. Setting async_pipelines = 0 stops it.
+    if (SettingInt("async_pipelines", 1)) setenv("DXVK_ASYNC", "1", 0);
 #endif
     // ADPF: the frame budget from fps_limit (60 when unlimited); Present reports each frame's work (d3d9.cpp).
     {
