@@ -1,3 +1,7 @@
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#include <pthread.h>
+#endif
 #include <time.h>
 #ifdef __ANDROID__
 #include <sys/sysinfo.h>
@@ -1461,13 +1465,31 @@ void MaybeScreenshot(IDirect3DDevice9* dev) {
 std::mutex g_present_mutex;
 bool g_surface_gone = false;  // under g_present_mutex
 
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+void ApplePumpMainRunLoop();  // apple_bridge.cpp
+#endif
 template <typename F>
 HRESULT GuardedPresent(F present) {
     std::unique_lock<std::mutex> lock(g_present_mutex);
     if (g_surface_gone) {
         lock.unlock();
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+        // iOS does not run GPU work of an app that is not on screen: command buffers sent then never finish, and the
+        // render thread hung in DXVK's waitForFence after the phone was locked (the game drew ~25 more frames). The
+        // render thread stops here until the app is back, so nothing more goes to the GPU.
+        Log("present: held while the app is in the background");
+        for (;;) {
+            if (pthread_main_np()) ApplePumpMainRunLoop();
+            else std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            std::lock_guard<std::mutex> check(g_present_mutex);
+            if (!g_surface_gone) break;
+        }
+        Log("present: resumed");
+        return D3D_OK;
+#else
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
         return D3D_OK;
+#endif
     }
     return present();
 }

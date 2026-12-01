@@ -7,6 +7,7 @@
 #ifdef __APPLE__
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_syswm.h>
+#include <CoreFoundation/CoreFoundation.h>
 #include <TargetConditionals.h>
 
 #include <atomic>
@@ -196,6 +197,18 @@ static int AppEvents(void*, SDL_Event* e) {
     }
     return 1;
 }
+
+#if TARGET_OS_IPHONE
+bool AppleAppInactive() {
+    std::lock_guard<std::mutex> lock(g_present_mutex);
+    return g_surface_gone;
+}
+// One short turn of the main run loop, so UIKit can deliver the scene and app events (sceneDidBecomeActive ->
+// m2_surface_ready) while the game's main thread waits.
+void ApplePumpMainRunLoop() {
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, true);
+}
+#endif
 
 // After the SDL window exists: lifecycle events, and the touch overlay on top of SDL's view (Swift).
 void AppleWindowCreated(SDL_Window* window) {

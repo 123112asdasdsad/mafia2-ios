@@ -27,9 +27,17 @@
 #include <unordered_map>
 #include <vector>
 
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#include <pthread.h>
+#endif
 #include "win.h"
 
 namespace native {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+bool AppleAppInactive();      // apple_bridge.cpp: presents are held (the app is not on screen)
+void ApplePumpMainRunLoop();  // apple_bridge.cpp: one short turn of the main run loop
+#endif
 std::string ArenaUsage();
 
 std::mutex g_kernel_mutex;
@@ -290,6 +298,23 @@ bool WaitKernel(std::unique_lock<std::mutex>& lock, uint32_t ms, KObject* const*
     for (size_t i = 0; i < n; ++i)
         if (objs[i]) objs[i]->waiters.push_back(&self);
     bool ok;
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    // iOS: the game's main thread is the app's main thread, and UIKit only reaches the app through it. While the app
+    // is not active the render thread is held (d3d9.cpp GuardedPresent), so a main-thread wait for it would never end
+    // and iOS would never get to say the app is back (killed after 10 s: 0x8BADF00D). Such a wait turns the run
+    // loop between short slices.
+    if (pthread_main_np() && AppleAppInactive()) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        for (;;) {
+            if (self.cv.wait_for(lock, std::chrono::milliseconds(20), pred)) { ok = true; break; }
+            if (ms != 0xffffffffu && std::chrono::steady_clock::now() >= end) { ok = false; break; }
+            lock.unlock();
+            ApplePumpMainRunLoop();
+            lock.lock();
+            if (pred()) { ok = true; break; }
+        }
+    } else
+#endif
     if (ms == 0xffffffffu) {
         self.cv.wait(lock, pred);
         ok = true;
