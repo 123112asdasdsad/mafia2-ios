@@ -113,6 +113,7 @@ final class LauncherController: UIViewController {
         hint.numberOfLines = 0
         stack.addArrangedSubview(hint)
         segment("Разрешение", key: "resolution", ["540p", "720p", "1080p"], def: 0)
+        segment("Экран", key: "screenFill", ["16:9 с полями", "Растянуть на весь экран"], def: 0)
         segment("Кадры в секунду", key: "fpsChoice", ["30", "60", "Без лимита"], def: 1)
         toggle("Счётчик кадров и статистика", key: "stats", def: true)
         header("Управление")
@@ -194,6 +195,8 @@ final class LauncherController: UIViewController {
         setenv("MAFIA2RE_LOD_SCALE_PCT", preset == 0 ? "70" : "0", 1)  // 0: the game's own scale for the preset
         let heights = ["540", "720", "1080"]
         setenv("MAFIA2RE_RENDER_HEIGHT", heights[min(2, max(0, d.object(forKey: "resolution") as? Int ?? 0))], 1)
+        // the 16:9 frame stretched over the whole screen (user32.cpp PresentRect) instead of bars at the sides
+        setenv("MAFIA2RE_SCREEN_FILL", (d.object(forKey: "screenFill") as? Int ?? 0) == 1 ? "1" : "0", 1)
         let limits = ["30", "60", "0"]
         setenv("MAFIA2RE_FPS_LIMIT", limits[min(2, max(0, d.object(forKey: "fpsChoice") as? Int ?? 1))], 1)
         setenv("MAFIA2RE_STATS", (d.object(forKey: "stats") as? Bool ?? true) ? "1" : "0", 1)
