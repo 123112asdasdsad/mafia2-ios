@@ -85,10 +85,10 @@ final class TouchOverlay: UIView {
         Button("arrow.uturn.left", "Пред.", .wheel(1), right: true, 268, bottom: false, 92, 18, .more),
         Button("square.grid.2x2.fill", "Группы", .weaponRow, right: true, 312, bottom: false, 92, 18, .more),
         // on foot
-        Button("burst.fill", "Огонь", .mouse(Mouse.left), right: true, 66, bottom: true, 66, 34, [.foot, .car]),
-        Button("scope", "Прицел", .mouse(Mouse.right), right: true, 164, bottom: true, 60, 24, [.foot, .car]),
+        Button("burst.fill", "Огонь", .mouse(Mouse.left), right: true, 66, bottom: true, 66, 34, .foot),
+        Button("scope", "Прицел", .mouse(Mouse.right), right: true, 164, bottom: true, 60, 24, .foot),
         Button("hand.raised.fill", "Действие", .key(SC.e), right: true, 136, bottom: true, 136, 23, [.foot, .fight]),
-        Button("arrow.up", "Прыжок", .key(SC.space), right: true, 62, bottom: true, 162, 23, [.foot, .fight]),
+        Button("arrow.up", "Прыжок", .key(SC.space), right: true, 62, bottom: true, 162, 23, .foot),
         Button("car.fill", "Сесть", .key(SC.f), right: true, 240, bottom: true, 104, 20, [.foot, .fight]),
         Button("shield.lefthalf.filled", "Укрытие", .key(SC.lctrl), right: true, 182, bottom: true, 200, 20, .foot),
         Button("arrow.triangle.2.circlepath", "Перезарядка", .key(SC.r), right: true, 96, bottom: true, 236, 18, .foot),
@@ -96,17 +96,19 @@ final class TouchOverlay: UIView {
         // fists (no weapon in hand): light and heavy punch, dodge
         Button("figure.boxing", "Удар", .mouse(Mouse.left), right: true, 66, bottom: true, 66, 34, .fight),
         Button("bolt.fill", "Сильный удар", .mouse(Mouse.right), right: true, 164, bottom: true, 60, 26, .fight),
-        Button("figure.fall", "Уклон", .key(SC.lctrl), right: true, 182, bottom: true, 200, 22, .fight),
+        Button("shield.fill", "Блок", .key(SC.space), right: true, 62, bottom: true, 162, 25, .fight),  // the game: Space
         // in a car
-        Button("parkingsign", "Ручник", .key(SC.space), right: true, 136, bottom: true, 136, 25, .car),
-        Button("door.left.hand.open", "Выйти", .key(SC.f), right: true, 62, bottom: true, 162, 21, .car),
-        Button("megaphone.fill", "Сигнал", .key(SC.e), right: true, 240, bottom: true, 104, 18, .car),
+        Button("parkingsign", "Ручник", .key(SC.space), right: true, 136, bottom: true, 140, 23, .car),
+        Button("door.left.hand.open", "Выйти", .key(SC.f), right: true, 240, bottom: true, 110, 20, .car),
+        Button("megaphone.fill", "Сигнал", .key(SC.e), right: true, 58, bottom: true, 166, 20, .car),
         Button("gauge.with.dots.needle.33percent", "Лимит", .key(SC.l), right: true, 312, bottom: false, 34, 18, .car),
-        Button("chevron.up.2", "Газ", .key(SC.w), right: true, 182, bottom: true, 200, 25, .car),
-        Button("chevron.down.2", "Тормоз", .key(SC.s), right: true, 96, bottom: true, 236, 21, .car),
+        // pedals under the right thumb: gas in the corner, brake beside it
+        Button("chevron.up.2", "Газ", .key(SC.w), right: true, 66, bottom: true, 66, 34, .car),
+        Button("chevron.down.2", "Тормоз", .key(SC.s), right: true, 164, bottom: true, 60, 27, .car),
+        Button("burst.fill", "Стрелять", .mouse(Mouse.left), right: true, 150, bottom: true, 212, 19, .car),
         Button("video.fill", "Вид", .mouse(Mouse.middle), right: true, 224, bottom: false, 34, 18, .car),
         Button("radio.fill", "Радио", .key(SC.period), right: true, 268, bottom: false, 34, 18, .car),
-        Button("arrow.uturn.backward", "Назад", .key(SC.lshift), right: true, 240, bottom: true, 32, 18, .car),
+        Button("arrow.uturn.backward", "Назад", .key(SC.lshift), right: true, 250, bottom: true, 36, 18, .car),
         // weapon row (the game's numpad weapon groups)
         Button("scope", "Винтовки", .key(SC.kp2), right: true, 224, bottom: false, 150, 20, .weap),
         Button("hand.raised.fill", "Кулаки", .key(SC.kp4), right: true, 180, bottom: false, 150, 20, .weap),
