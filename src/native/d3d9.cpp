@@ -593,6 +593,7 @@ struct TexAdapt {
     D3DFORMAT decode_format;  // A8R8G8B8, or A1R5G5B5 for DXT1 (half the memory, keeps its 1-bit alpha)
 };
 std::unordered_map<void*, TexAdapt> g_adapt;  // host texture -> adaptation, only for adapted textures
+std::set<void*> g_tiny_tex;  // MAFIA2RE_TINY_TEX diagnosis: the 4x4 A8R8G8B8 textures (the renderer's default colours)
 int g_skip_mips = -1;                          // resolved on first texture
 UINT g_skip_min_size = 512;                    // only textures at least this large (larger side) lose levels
 bool g_decode_dxt = false;
@@ -1235,7 +1236,86 @@ static void SyncAfterOp(IDirect3DDevice9* d, const char* what, Ctx* c) {
 }
 
 // Diagnosis (MAFIA2RE_NULL_TEX=<stage>): that sampler stage gets no texture (the shader reads (0,0,0,1)).
+extern thread_local Ctx* tl_ctx;
+// Diagnosis (MAFIA2RE_TINY_TEX): words of the guest stack that look like return addresses into the exe.
+static std::string GuestFrames(Ctx* c, int want = 12) {
+    std::string frames;
+    if (!c) return frames;
+    for (uint32_t i = 0, found = 0; i < 600 && found < uint32_t(want); ++i) {
+        uint32_t v = R32(c->esp + 4 * i);
+        if (v >= 0x401000 && v < 0x18e2000 && (R8(v - 5) == 0xe8 || R8(v - 2) == 0xff || R8(v - 3) == 0xff || R8(v - 6) == 0xff)) {
+            char b[16];
+            snprintf(b, sizeof b, " %08x", v);
+            frames += b;
+            ++found;
+        }
+    }
+    return frames;
+}
 IDirect3DBaseTexture9* TexOverride(uint32_t stage, IDirect3DBaseTexture9* t) {
+    static const bool tiny = getenv("MAFIA2RE_TINY_TEX") != nullptr;
+    if (tiny && t) {
+        static std::map<void*, int> binds;
+        std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        if (g_tiny_tex.count(t) && binds[t]++ < 4)
+            Log("tiny: SetTexture stage %u %p frames%s", stage, (void*)t, GuestFrames(tl_ctx).c_str());
+        // The material path of 016a2d80 (no texture object on the pass): slot -> entry object -> vfunc+4(arg),
+        // null -> the black default ([renderer+0x171b8]). Show what it asked.
+        static int left = 40;
+        if (tl_ctx && R32(tl_ctx->esp + 0x20) == 0x016a30e9u && g_tiny_tex.count(t) && left > 0) {
+            --left;  // [ret 017a24d2][dev][stage][tex] [4 regs of 017a2350][ret 016a30e9][3 args] -> 016a2d80's esp
+            const uint32_t fe = tl_ctx->esp + 0x30;
+            const uint32_t item = R32(fe + 0x14), rc = R32(fe + 0x38);
+            const uint32_t slot = R16(item + 2), table = R32(R32(rc + 0x58) + 0x30), entry = table + slot * 32;
+            const uint32_t obj = R32(entry), param = R32(R32(fe + 0x24));
+            Log("tiny: black via material: item %08x slot %u entry %08x [%08x %08x %08x %08x %08x %08x %08x %08x]"
+                " obj vtbl %08x fn %08x param %08x", item, slot, entry, R32(entry), R32(entry + 4), R32(entry + 8),
+                R32(entry + 12), R32(entry + 16), R32(entry + 20), R32(entry + 24), R32(entry + 28),
+                obj ? R32(obj) : 0, obj ? R32(R32(obj) + 4) : 0, param);
+            if (obj) {  // the manager ([obj+4]): generation [+0x10], std::map<u64 hash, res*> at +0x18 (head [+0x1c], size [+0x20])
+                const uint32_t mgr = R32(obj + 4), head = R32(mgr + 0x1c);
+                const uint64_t key = uint64_t(R32(obj + 12)) << 32 | R32(obj + 8);
+                std::string hits;
+                uint32_t n = R32(head + 4), found = 0;  // root
+                for (int guard = 0; n && n != head && !R8(n + 0x21) && guard < 64; ++guard) {
+                    const uint64_t k = uint64_t(R32(n + 0x14)) << 32 | R32(n + 0x10);
+                    if (k == key) { found = n; break; }
+                    n = key < k ? R32(n) : R32(n + 8);
+                }
+                if (found) {
+                    const uint32_t res = R32(found + 0x18);
+                    char b[160];
+                    snprintf(b, sizeof b, "node %08x res %08x [+0x10 tex] %08x [+0x14 refs] %08x [+0..] %08x %08x %08x %08x", found,
+                             res, R32(res + 0x10), R32(res + 0x14), R32(res), R32(res + 4), R32(res + 8), R32(res + 12));
+                    hits = b;
+                } else {
+                    hits = "not in the map";
+                }
+                static bool dumped = false;  // once: every key of the map, to learn the name hash
+                if (!dumped) {
+                    dumped = true;
+                    std::vector<uint32_t> st{R32(head + 4)};
+                    std::string keys;
+                    while (!st.empty()) {
+                        uint32_t m = st.back();
+                        st.pop_back();
+                        if (!m || m == head || R8(m + 0x21) || st.size() > 4096) continue;
+                        char b[24];
+                        snprintf(b, sizeof b, " %08x%08x", R32(m + 0x14), R32(m + 0x10));
+                        keys += b;
+                        st.push_back(R32(m));
+                        st.push_back(R32(m + 8));
+                    }
+                    Log("tiny:   map keys:%s", keys.c_str());
+                }
+                Log("tiny:   mgr %08x gen %u size %u, obj gen %u, hash %016llx: %s", mgr, R32(mgr + 0x10), R32(mgr + 0x20),
+                    R32(obj + 0x10), (unsigned long long)key, hits.c_str());
+            }
+            if (obj) Log("tiny:   obj %08x: %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x", obj, R32(obj),
+                R32(obj + 4), R32(obj + 8), R32(obj + 12), R32(obj + 16), R32(obj + 20), R32(obj + 24), R32(obj + 28),
+                R32(obj + 32), R32(obj + 36), R32(obj + 40), R32(obj + 44));
+        }
+    }
     static const int null_stage = getenv("MAFIA2RE_NULL_TEX") ? atoi(getenv("MAFIA2RE_NULL_TEX")) : -1;
     return int(stage) == null_stage ? nullptr : t;
 }
@@ -2130,7 +2210,20 @@ M(IDirect3DDevice9, CreateTexture) {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
         g_adapt[tex] = a;
     }
+    if (FAILED(hr)) {
+        static std::atomic<int> n{0};
+        if (n.fetch_add(1) < 40)
+            Log("d3d9: CreateTexture %ux%u levels %u usage %lx fmt %08x pool %u failed %08x", w, h, levels,
+                (unsigned long)usage, unsigned(format), Arg(c, 6), unsigned(hr));
+    }
     W32(Arg(c, 7), SUCCEEDED(hr) ? Wrap(tex) : 0);
+    static const bool tiny = getenv("MAFIA2RE_TINY_TEX") != nullptr;  // diagnosis: the 4x4 A8R8G8B8 textures
+    if (tiny && SUCCEEDED(hr) && w == 4 && h == 4 && format == D3DFMT_A8R8G8B8) {
+        std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        g_tiny_tex.insert(tex);
+        Log("tiny: CreateTexture 4x4 %p levels %u usage %lx pool %u from %08x %08x", (void*)tex, levels,
+            (unsigned long)usage, Arg(c, 6), R32(c->esp), R32(c->ebp + 4));
+    }
     Return(c, uint32_t(hr), 9);
 }
 M(IDirect3DDevice9, CreateCubeTexture) {
@@ -2232,6 +2325,12 @@ M(IDirect3DTexture9, LockRect) {
 M(IDirect3DTexture9, UnlockRect) {
     auto* t = Host<IDirect3DTexture9>(Arg(c, 0));
     uint32_t level = Arg(c, 1);
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        if (g_tiny_tex.count(t)) {
+            Log("tiny: UnlockRect %p level %u from %08x frames%s", (void*)t, level, R32(c->esp), GuestFrames(c).c_str());
+        }
+    }
     const TexAdapt* a = AdaptOf(t);
     bool host_locked = true;
     if (a && AdaptedUnlock(t, level, &host_locked)) {
@@ -2239,7 +2338,23 @@ M(IDirect3DTexture9, UnlockRect) {
         return;
     }
     ShadowUnlock(t, level);
-    Return(c, uint32_t(t->UnlockRect(a ? level - a->skip : level)), 2);
+    HRESULT hr = t->UnlockRect(a ? level - a->skip : level);
+    if (getenv("MAFIA2RE_TINY_TEX")) {  // diagnosis: the bytes the game wrote into a 4x4 A8R8G8B8
+        std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        D3DLOCKED_RECT r{};
+        if (g_tiny_tex.count(t) && SUCCEEDED(t->LockRect(level, &r, nullptr, D3DLOCK_READONLY)) && r.pBits) {
+            std::string px;
+            for (int y = 0; y < 4; ++y)
+                for (int x = 0; x < 4; ++x) {
+                    char b[12];
+                    snprintf(b, sizeof b, " %08x", reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(r.pBits) + y * r.Pitch)[x]);
+                    px += b;
+                }
+            t->UnlockRect(level);
+            Log("tiny:   %p pixels%s", (void*)t, px.c_str());
+        }
+    }
+    Return(c, uint32_t(hr), 2);
 }
 M(IDirect3DCubeTexture9, LockRect) {
     // (this, FaceType, Level, pLockedRect, pRect, Flags)

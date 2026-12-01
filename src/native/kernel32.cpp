@@ -22,6 +22,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -343,6 +344,8 @@ bool WaitKernel(std::unique_lock<std::mutex>& lock, uint32_t ms, KObject* const*
 struct File : KObject {
     File() : KObject(KType::File) {}
     ~File() override {
+        static const bool trace = getenv("MAFIA2RE_TRACE_FILES") != nullptr;
+        if (trace && fd >= 0) Log("CloseFile fd %d %s", fd, win_path.c_str());
         if (fd >= 0) close(fd);
     }
     int fd = -1;
@@ -1183,6 +1186,69 @@ K(CloseHandle) {
 }
 
 // ---- files ----
+// Damaged game archives. A copy of the game taken from an unfinished Steam depot download had whole MiB of an .sds
+// zeroed (ground_sicily.sds at 2 MiB, ground_zima.sds at 7 MiB, joeneup.sds from the start). The engine reads such an
+// archive up to the hole, gives up on the rest without a word, and every texture after that point is missing: the
+// material falls back to the renderer's black 4x4 default ([renderer+0x171b8], bound in 016a2d80 when the texture
+// lookup 017c1660 finds nothing), so stone planters, crates and the distant town-hall backdrops of mission 1 rendered
+// pure black. Nothing in the host can bring the data back; this check finds such files on first open and says so in
+// the log, so a bad copy is noticed instead of being debugged as a rendering bug. It walks the archive's chain of
+// compressed blocks (SDS v19: "UEzl", then per block u32 size, u8 compressed, 32-byte header, zlib data) and wants
+// the end marker right before the XML that closes the file. Archives that start with a stored block (tables, scripts,
+// gui: encrypted further on) are not judged.
+// Setting sds_check = 0: off.
+static void CheckSdsArchive(int fd, const std::string& host) {
+    static const bool on = SettingInt("sds_check", 1) != 0;
+    if (!on) return;
+    {
+        static std::mutex m;
+        static std::set<std::string> seen;
+        std::lock_guard<std::mutex> lock(m);
+        if (!seen.insert(host).second) return;
+    }
+    struct stat st{};
+    if (fstat(fd, &st) != 0 || st.st_size < 64) return;
+    const off_t size = st.st_size;
+    auto rd = [&](off_t at, void* out, size_t n) { return at >= 0 && at + off_t(n) <= size && pread(fd, out, n, at) == ssize_t(n); };
+    auto bad = [&](const char* why, off_t at) {
+        Log("GAME DATA DAMAGED: %s: %s at offset %lld of %lld. The game skips the rest of this archive (textures and "
+            "models from it go missing, objects draw black). Copy this file again from the original install.",
+            host.c_str(), why, (long long)at, (long long)size);
+    };
+    uint8_t h[0x30];
+    if (!rd(0, h, sizeof h)) return;
+    if (memcmp(h, "SDS", 4) != 0) {
+        bad("no SDS header (zeroed?)", 0);
+        return;
+    }
+    uint32_t version, block_table;
+    memcpy(&version, h + 4, 4);
+    memcpy(&block_table, h + 0x14, 4);
+    if (version != 19) return;
+    uint8_t magic[4];
+    if (!rd(block_table, magic, 4) || memcmp(magic, "UEzl", 4) != 0) return;  // encrypted or another layout
+    off_t pos = off_t(block_table) + 9;
+    for (int n = 0;; ++n) {
+        uint8_t b[5 + 33];
+        if (!rd(pos, b, 5)) return bad("block chain runs past the end", pos);
+        uint32_t bsize;
+        memcpy(&bsize, b, 4);
+        if (bsize == 0) {
+            char xml[6] = {0};
+            if (!rd(pos + 5, xml, 5) || memcmp(xml, "<?xml", 5) != 0) bad("block chain ends early", pos);
+            return;
+        }
+        if (n == 0 && b[4] != 1) return;  // starts with a stored block: scripts and tables, encrypted further on
+        if (b[4] > 1 || pos + 5 + off_t(bsize) > size) return n ? bad("broken block header", pos) : void();
+        if (b[4] == 1) {
+            if (!rd(pos + 5, b + 5, 33)) return bad("block runs past the end", pos);
+            uint32_t hsz;
+            memcpy(&hsz, b + 9, 4);
+            if (hsz != 0x20 || b[5 + 32] != 0x78) return n ? bad("broken compressed block", pos) : void();
+        }
+        pos += 5 + off_t(bsize);
+    }
+}
 K(CreateFileA) {
     const char* name = Str(Arg(c, 0));
     uint32_t access = Arg(c, 1), disposition = Arg(c, 4);
@@ -1220,9 +1286,11 @@ K(CreateFileA) {
         struct stat st{};
         if (fstat(fd, &st) == 0 && st.st_size <= (64 << 20)) posix_fadvise(fd, 0, 0, POSIX_FADV_WILLNEED);
     }
+    if (fd >= 0 && flags == O_RDONLY && host.size() > 4 && strcasecmp(host.c_str() + host.size() - 4, ".sds") == 0)
+        CheckSdsArchive(fd, host);
     static const bool trace = getenv("MAFIA2RE_TRACE_FILES") != nullptr || SettingInt("trace_files", 0) != 0;
     if (trace) {
-        Log("CreateFileA(%s, %x, disp %u) -> %s", name, access, disposition, fd < 0 ? strerror(errno) : "ok");
+        Log("CreateFileA(%s, %x, disp %u) -> %s fd %d", name, access, disposition, fd < 0 ? strerror(errno) : "ok", fd);
         // Likely callers: words of the guest stack that point into the exe's code.
         std::string frames;
         for (uint32_t i = 0, found = 0; i < 400 && found < 10; ++i) {
