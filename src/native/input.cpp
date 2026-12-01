@@ -488,6 +488,15 @@ void TouchLook(int dx, int dy) {
     CursorUnknown();
 }
 
+// The mouse wheel (the game's next / previous weapon): `steps` notches, positive away from the user.
+void TouchWheel(int steps) {
+    g_mouse_dz += steps * 120;
+    int cw = 1, ch = 1;
+    ClientSize(&cw, &ch);
+    const uint32_t delta = uint32_t(int16_t(steps * 120)) & 0xffff;
+    PostWindowMessage(kWmMouseWheel, delta << 16 | ButtonState(), uint32_t(ch / 2) << 16 | uint32_t(cw / 2));
+}
+
 // The menus' trackpad: the cursor moves as far over the frame as the finger did (window points -> client pixels;
 // the engine adds its own acceleration, as with a real mouse).
 void TouchCursorBy(float dx, float dy) {

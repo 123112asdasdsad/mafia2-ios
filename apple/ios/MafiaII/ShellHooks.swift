@@ -42,8 +42,165 @@ public func m2IosShowMessage(_ title: UnsafePointer<CChar>, _ text: UnsafePointe
     return 1
 }
 
-/// The game language, asked before every start (the last choice comes first): 0 Russian (pc/sds_ru), 1 English
-/// (pc/sds_en). Shown on its own window: SDL has not created one yet (main.cpp).
+/// The launcher, shown before every start (main.cpp calls it where the language used to be asked): language, a
+/// graphics preset, resolution, frame limit and the touch controls' options. The choices are kept in UserDefaults
+/// and handed to the host as MAFIA2RE_* environment variables (config.cpp reads those before mafia2re.ini), so they
+/// apply to this start. Returns the language: 0 Russian (pc/sds_ru), 1 English (pc/sds_en).
+final class LauncherController: UIViewController {
+    var done = false
+    private let d = UserDefaults.standard
+    private let stack = UIStackView()
+    private let hint = UILabel()
+    private var controls: [String: UIControl] = [:]
+    private static let ink = UIColor(red: 0.93, green: 0.89, blue: 0.80, alpha: 1)
+
+    private static let presetHints = [
+        "Быстро: дальность прорисовки ниже, простые тени, меньше машин. Ровные 60 кадров.",
+        "Баланс: средние тени и дальность прорисовки, больше машин и прохожих.",
+        "Красиво: всё как на ПК на максимуме. В городе кадров будет меньше.",
+    ]
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
+    override var prefersStatusBarHidden: Bool { true }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor(white: 0.05, alpha: 1)
+        let scroll = UIScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(scroll)
+        stack.axis = .vertical
+        stack.spacing = 14
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(stack)
+        let play = UIButton(type: .system)
+        var cfg = UIButton.Configuration.filled()
+        cfg.title = "ИГРАТЬ"
+        cfg.baseBackgroundColor = UIColor(red: 0.72, green: 0.11, blue: 0.10, alpha: 1)
+        cfg.baseForegroundColor = .white
+        cfg.cornerStyle = .large
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 40, bottom: 14, trailing: 40)
+        play.configuration = cfg
+        play.titleLabel?.font = .systemFont(ofSize: 20, weight: .heavy)
+        play.addAction(UIAction { [weak self] _ in self?.done = true }, for: .touchUpInside)
+        play.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(play)
+        let g = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: g.topAnchor, constant: 8),
+            scroll.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 16),
+            scroll.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -16),
+            scroll.bottomAnchor.constraint(equalTo: play.topAnchor, constant: -10),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor),
+            play.centerXAnchor.constraint(equalTo: g.centerXAnchor),
+            play.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -10),
+        ])
+        let title = UILabel()
+        title.text = "MAFIA II"
+        title.font = .systemFont(ofSize: 30, weight: .black)
+        title.textColor = Self.ink
+        stack.addArrangedSubview(title)
+
+        header("Игра")
+        segment("Язык", key: "gameLanguage", ["Русский", "English"], def: 0)
+        header("Графика")
+        segment("Пресет", key: "preset", ["Быстро", "Баланс", "Красиво"], def: 0)
+        hint.font = .systemFont(ofSize: 12)
+        hint.textColor = UIColor(white: 0.6, alpha: 1)
+        hint.numberOfLines = 0
+        stack.addArrangedSubview(hint)
+        segment("Разрешение", key: "resolution", ["540p", "720p", "1080p"], def: 0)
+        segment("Кадры в секунду", key: "fpsChoice", ["30", "60", "Без лимита"], def: 1)
+        toggle("Счётчик кадров и статистика", key: "stats", def: true)
+        header("Управление")
+        toggle("Подписи под кнопками", key: "labels", def: true)
+        slider("Чувствительность камеры", key: "camGain", min: 0.4, max: 2.5, def: 1.0)
+        slider("Яркость кнопок", key: "opacity", min: 0.25, max: 1.0, def: 0.6)
+        toggle("Инверсия камеры по вертикали", key: "invertY", def: false)
+        toggle("Бег при отклонении стика до края", key: "autoRun", def: true)
+        presetChanged()
+    }
+
+    private func header(_ text: String) {
+        let l = UILabel()
+        l.text = text.uppercased()
+        l.font = .systemFont(ofSize: 12, weight: .bold)
+        l.textColor = UIColor(red: 0.80, green: 0.25, blue: 0.22, alpha: 1)
+        stack.addArrangedSubview(l)
+        stack.setCustomSpacing(6, after: l)
+    }
+
+    private func row(_ text: String, _ control: UIView) {
+        let l = UILabel()
+        l.text = text
+        l.font = .systemFont(ofSize: 15, weight: .medium)
+        l.textColor = Self.ink
+        l.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        let r = UIStackView(arrangedSubviews: [l, control])
+        r.axis = .horizontal
+        r.spacing = 16
+        r.alignment = .center
+        stack.addArrangedSubview(r)
+    }
+
+    private func segment(_ text: String, key: String, _ items: [String], def: Int) {
+        let c = UISegmentedControl(items: items)
+        c.selectedSegmentIndex = min(items.count - 1, max(0, d.object(forKey: key) as? Int ?? def))
+        c.overrideUserInterfaceStyle = .dark
+        c.addAction(UIAction { [weak self] _ in
+            self?.d.set(c.selectedSegmentIndex, forKey: key)
+            if key == "preset" { self?.presetChanged() }
+        }, for: .valueChanged)
+        c.widthAnchor.constraint(greaterThanOrEqualToConstant: 300).isActive = true
+        controls[key] = c
+        row(text, c)
+    }
+
+    private func toggle(_ text: String, key: String, def: Bool) {
+        let c = UISwitch()
+        c.isOn = d.object(forKey: key) as? Bool ?? def
+        c.onTintColor = UIColor(red: 0.72, green: 0.11, blue: 0.10, alpha: 1)
+        c.addAction(UIAction { [weak self] _ in self?.d.set(c.isOn, forKey: key) }, for: .valueChanged)
+        let spacer = UIView()
+        let h = UIStackView(arrangedSubviews: [spacer, c])
+        controls[key] = c
+        row(text, h)
+    }
+
+    private func slider(_ text: String, key: String, min: Float, max: Float, def: Float) {
+        let c = UISlider()
+        c.minimumValue = min
+        c.maximumValue = max
+        c.value = Float(d.object(forKey: key) as? Double ?? Double(def))
+        c.minimumTrackTintColor = UIColor(red: 0.72, green: 0.11, blue: 0.10, alpha: 1)
+        c.addAction(UIAction { [weak self] _ in self?.d.set(Double(c.value), forKey: key) }, for: .valueChanged)
+        c.widthAnchor.constraint(greaterThanOrEqualToConstant: 300).isActive = true
+        controls[key] = c
+        row(text, c)
+    }
+
+    private func presetChanged() {
+        let p = min(2, max(0, d.object(forKey: "preset") as? Int ?? 0))
+        hint.text = Self.presetHints[p]
+    }
+
+    /// The choices as host settings for this start.
+    func apply() -> Int32 {
+        let preset = min(2, max(0, d.object(forKey: "preset") as? Int ?? 0))
+        setenv("MAFIA2RE_GAME_DETAIL", String(preset), 1)
+        setenv("MAFIA2RE_LOD_SCALE_PCT", preset == 0 ? "70" : "0", 1)  // 0: the game's own scale for the preset
+        let heights = ["540", "720", "1080"]
+        setenv("MAFIA2RE_RENDER_HEIGHT", heights[min(2, max(0, d.object(forKey: "resolution") as? Int ?? 0))], 1)
+        let limits = ["30", "60", "0"]
+        setenv("MAFIA2RE_FPS_LIMIT", limits[min(2, max(0, d.object(forKey: "fpsChoice") as? Int ?? 1))], 1)
+        setenv("MAFIA2RE_STATS", (d.object(forKey: "stats") as? Bool ?? true) ? "1" : "0", 1)
+        return Int32(d.object(forKey: "gameLanguage") as? Int ?? 0)
+    }
+}
+
 @_cdecl("m2_ios_choose_language")
 public func m2IosChooseLanguage() -> Int32 {
     var scene: UIWindowScene?
@@ -53,20 +210,11 @@ public func m2IosChooseLanguage() -> Int32 {
     }
     guard let scene else { return -1 }
     let window = UIWindow(windowScene: scene)
-    let root = UIViewController()
-    root.view.backgroundColor = .black
-    window.rootViewController = root
+    let launcher = LauncherController()
+    window.rootViewController = launcher
     window.makeKeyAndVisible()
-    let last = UserDefaults.standard.object(forKey: "gameLanguage") as? Int ?? 0
-    var chosen: Int32 = -1
-    let alert = UIAlertController(title: "Mafia II", message: "Язык игры / Game language", preferredStyle: .alert)
-    let options: [(String, Int32)] = [("Русский", 0), ("English", 1)]
-    for (title, value) in (last == 1 ? options.reversed() : options) {
-        alert.addAction(UIAlertAction(title: title, style: .default) { _ in chosen = value })
-    }
-    root.present(alert, animated: false)
-    while chosen < 0 { CFRunLoopRunInMode(.defaultMode, 0.05, true) }
-    UserDefaults.standard.set(Int(chosen), forKey: "gameLanguage")
+    while !launcher.done { CFRunLoopRunInMode(.defaultMode, 0.05, true) }
+    let lang = launcher.apply()
     window.isHidden = true
-    return chosen
+    return lang
 }

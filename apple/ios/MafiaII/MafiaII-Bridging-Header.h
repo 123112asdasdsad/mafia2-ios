@@ -26,3 +26,5 @@ void m2_tap(float x, float y);
 void m2_cursor_unknown(void);
 // the game's cursor to a window point (it travels there by deltas; a button pressed next waits for it)
 void m2_touch_cursor(float x, float y);
+// the mouse wheel: the game's next (+1) / previous (-1) weapon
+void m2_wheel(int steps);

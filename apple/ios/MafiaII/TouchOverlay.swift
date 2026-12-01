@@ -33,7 +33,7 @@ final class TouchOverlay: UIView {
     }
 
     enum Action {
-        case key(Int), mouse(Int), moreRow, weaponRow, skip, toGame, pause
+        case key(Int), mouse(Int), moreRow, weaponRow, skip, toGame, pause, wheel(Int), toMenu
     }
 
     final class Button {
@@ -66,14 +66,19 @@ final class TouchOverlay: UIView {
         // top row, on foot / in a car
         Button("pause.fill", "Пауза", .pause, right: true, 92, bottom: false, 34, 18, [.foot, .car]),
         Button("map.fill", "Карта", .key(SC.m), right: true, 136, bottom: false, 34, 18, [.foot, .car]),
-        Button("square.grid.2x2.fill", "Оружие", .weaponRow, right: true, 180, bottom: false, 34, 18, [.foot, .car]),
+        Button("arrow.triangle.swap", "Оружие", .wheel(-1), right: true, 180, bottom: false, 34, 18, [.foot, .car]),
         Button("ellipsis", "Ещё", .moreRow, right: true, 224, bottom: false, 34, 18, .foot),
         Button("forward.end.fill", "Пропуск", .key(SC.enter), right: true, 268, bottom: false, 34, 18, .foot),
+        // menu controls by hand: shops, wardrobe, garage and other screens the game shows without pausing
+        Button("list.bullet", "Меню", .toMenu, right: true, 312, bottom: false, 34, 18, .foot),
+        Button("list.bullet", "Меню", .toMenu, right: true, 356, bottom: false, 34, 18, .car),
         // the "more" row
-        Button("flame.fill", "Граната", .key(SC.one), right: true, 224, bottom: false, 80, 18, .more),
-        Button("camera.metering.center.weighted", "Камера", .mouse(Mouse.middle), right: true, 92, bottom: false, 80, 18, .more),
-        Button("arrow.down.to.line", "Присесть", .key(SC.c), right: true, 180, bottom: false, 80, 18, .more),
-        Button("figure.run", "Бег", .key(SC.lshift), right: true, 136, bottom: false, 80, 18, .more),
+        Button("flame.fill", "Граната", .key(SC.one), right: true, 224, bottom: false, 92, 18, .more),
+        Button("camera.metering.center.weighted", "Камера", .mouse(Mouse.middle), right: true, 92, bottom: false, 92, 18, .more),
+        Button("arrow.down.to.line", "Присесть", .key(SC.c), right: true, 180, bottom: false, 92, 18, .more),
+        Button("figure.run", "Бег", .key(SC.lshift), right: true, 136, bottom: false, 92, 18, .more),
+        Button("arrow.uturn.left", "Пред.", .wheel(1), right: true, 268, bottom: false, 92, 18, .more),
+        Button("square.grid.2x2.fill", "Группы", .weaponRow, right: true, 312, bottom: false, 92, 18, .more),
         // on foot
         Button("burst.fill", "Огонь", .mouse(Mouse.left), right: true, 66, bottom: true, 66, 34, [.foot, .car]),
         Button("scope", "Прицел", .mouse(Mouse.right), right: true, 164, bottom: true, 60, 24, [.foot, .car]),
@@ -94,15 +99,15 @@ final class TouchOverlay: UIView {
         Button("radio.fill", "Радио", .key(SC.period), right: true, 268, bottom: false, 34, 18, .car),
         Button("arrow.uturn.backward", "Назад", .key(SC.lshift), right: true, 240, bottom: true, 32, 18, .car),
         // weapon row (the game's numpad weapon groups)
-        Button("scope", "Винтовки", .key(SC.kp2), right: true, 224, bottom: false, 126, 20, .weap),
-        Button("hand.raised.fill", "Кулаки", .key(SC.kp4), right: true, 180, bottom: false, 126, 20, .weap),
-        Button("p.circle.fill", "Пистолеты", .key(SC.kp6), right: true, 136, bottom: false, 126, 20, .weap),
-        Button("a.circle.fill", "Автоматы", .key(SC.kp8), right: true, 92, bottom: false, 126, 20, .weap),
+        Button("scope", "Винтовки", .key(SC.kp2), right: true, 224, bottom: false, 150, 20, .weap),
+        Button("hand.raised.fill", "Кулаки", .key(SC.kp4), right: true, 180, bottom: false, 150, 20, .weap),
+        Button("p.circle.fill", "Пистолеты", .key(SC.kp6), right: true, 136, bottom: false, 150, 20, .weap),
+        Button("a.circle.fill", "Автоматы", .key(SC.kp8), right: true, 92, bottom: false, 150, 20, .weap),
         // menus: arrows on the left, OK and back on the right
-        Button("chevron.up", "", .key(SC.up), right: false, 110, bottom: true, 178, 27, .menu),
-        Button("chevron.down", "", .key(SC.down), right: false, 110, bottom: true, 62, 27, .menu),
-        Button("chevron.left", "", .key(SC.left), right: false, 52, bottom: true, 120, 27, .menu),
-        Button("chevron.right", "", .key(SC.right), right: false, 168, bottom: true, 120, 27, .menu),
+        Button("chevron.up", "Вверх", .key(SC.up), right: false, 110, bottom: true, 178, 27, .menu),
+        Button("chevron.down", "Вниз", .key(SC.down), right: false, 110, bottom: true, 62, 27, .menu),
+        Button("chevron.left", "Влево", .key(SC.left), right: false, 52, bottom: true, 120, 27, .menu),
+        Button("chevron.right", "Вправо", .key(SC.right), right: false, 168, bottom: true, 120, 27, .menu),
         Button("checkmark", "OK", .key(SC.enter), right: true, 70, bottom: true, 80, 32, .menu),
         Button("arrow.uturn.backward", "Назад", .key(SC.escape), right: true, 150, bottom: true, 54, 23, .menu),
         Button("play.fill", "В игру", .toGame, right: true, 70, bottom: false, 40, 22, [.menu, .inMission]),
@@ -116,6 +121,7 @@ final class TouchOverlay: UIView {
     private var invertY: Bool { defaults.bool(forKey: "invertY") }
     private var autoRun: Bool { defaults.object(forKey: "autoRun") as? Bool ?? true }
     private var opacity: CGFloat { CGFloat(defaults.object(forKey: "opacity") as? Double ?? 0.6) }
+    private var labels: Bool { defaults.object(forKey: "labels") as? Bool ?? true }
 
     // situation (m2_game_state)
     private var gameMode = false, inCar = false, manualCar = false, stateKnown = false, lastPlayer = false
@@ -198,20 +204,22 @@ final class TouchOverlay: UIView {
             b.icon.contents = bitmap.cgImage
             b.icon.contentsScale = bitmap.scale
             b.icon.contentsGravity = .resizeAspect
-            b.icon.frame = CGRect(x: -w / 2, y: -h / 2 - (b.ctx.contains(.weap) ? 4 : 0), width: w, height: h)
+            b.icon.frame = CGRect(x: -w / 2, y: -h / 2, width: w, height: h)
             b.layer.addSublayer(b.icon)
         }
-        // a caption only where an icon cannot say it alone: the weapon groups, OK
-        if b.ctx.contains(.weap) || b.caption == "OK" || b.icon.contents == nil {
+        // every button says what it is, under its circle (launcher setting "labels"); OK is its own caption
+        if !b.caption.isEmpty && b.caption != "OK" && (labels || b.icon.contents == nil) {
             b.text.string = b.caption
-            b.text.fontSize = b.ctx.contains(.weap) ? 7 : 9
-            b.text.font = UIFont.systemFont(ofSize: 9, weight: .bold)
+            b.text.fontSize = 8.5
+            b.text.font = UIFont.systemFont(ofSize: 8.5, weight: .bold)
             b.text.alignmentMode = .center
             b.text.foregroundColor = Self.ink.cgColor
             b.text.contentsScale = UIScreen.main.scale
-            let y: CGFloat = b.icon.contents == nil ? -6 : (b.ctx.contains(.weap) ? r * 0.35 : r * 0.42)
-            b.text.frame = CGRect(x: -r, y: y, width: r * 2, height: 12)
-            if b.caption == "OK" { b.icon.isHidden = false; b.text.isHidden = true }
+            b.text.shadowColor = UIColor.black.cgColor
+            b.text.shadowOpacity = 1
+            b.text.shadowRadius = 1.5
+            b.text.shadowOffset = .zero
+            b.text.frame = CGRect(x: -40, y: b.icon.contents == nil ? -6 : r + 1, width: 80, height: 12)
             b.layer.addSublayer(b.text)
         }
         b.layer.isHidden = true
@@ -287,7 +295,7 @@ final class TouchOverlay: UIView {
         if c.contains(.movie) { return b.ctx.contains(.movie) }
         if b.ctx.contains(.inMission) { return c.contains(.inMission) }
         if b.ctx.contains(.more) { return c == .foot && moreOpen }
-        if b.ctx.contains(.weap) { return (c == .foot || c == .car) && weaponOpen }
+        if b.ctx.contains(.weap) { return c == .foot && moreOpen && weaponOpen }
         return !b.ctx.intersection(c.subtracting(.inMission)).isEmpty
     }
 
@@ -396,11 +404,18 @@ final class TouchOverlay: UIView {
         case .moreRow:
             moreOpen.toggle(); weaponOpen = false
         case .weaponRow:
-            weaponOpen.toggle(); moreOpen = false
+            weaponOpen.toggle()
         case .skip:
             skipMovie()
         case .toGame:
             gameMode = true
+        case .toMenu:
+            releaseAll()
+            b.touch = t
+            gameMode = false
+            situationChanged()
+        case .wheel(let n):
+            m2_wheel(Int32(n))
         case .pause:
             key(SC.escape, true)
         case .mouse(let m) where b.isToggle:  // aim: one tap on, one tap off
@@ -414,7 +429,7 @@ final class TouchOverlay: UIView {
             setRun(stick: stickRun, button: b.latched)
             paint(b)
         case .key(let k):
-            if b.ctx.contains(.weap) { weaponOpen = false }
+            if b.ctx.contains(.weap) { weaponOpen = false; moreOpen = false }
             if k == SC.f && !stateKnown { manualCar.toggle() }  // the game cannot tell: guess
             if k == SC.lshift && b.ctx.contains(.more) { setRun(stick: stickRun, button: true) } else { key(k, true) }
         }
@@ -425,7 +440,7 @@ final class TouchOverlay: UIView {
         b.touch = nil
         paint(b)
         switch b.action {
-        case .moreRow, .weaponRow, .skip, .toGame:
+        case .moreRow, .weaponRow, .skip, .toGame, .toMenu, .wheel:
             break
         case .pause:  // the pause menu opens: menu controls
             key(SC.escape, false)
@@ -528,7 +543,7 @@ final class TouchOverlay: UIView {
                 let dx = p.x - lookLast.x, dy = p.y - lookLast.y
                 if !lookMoved && hypot(p.x - lookStart.x, p.y - lookStart.y) > 8 { lookMoved = true }
                 if context.contains(.menu) {
-                    if lookMoved { m2_touch_cursor(Float(p.x), Float(p.y)) }
+                    if lookMoved { m2_cursor_by(Float(dx), Float(dy)) }
                 } else {
                     let g = 2.0 * camGain
                     m2_look(Float(dx * g), Float(dy * g * (invertY ? -1 : 1)))
@@ -548,7 +563,6 @@ final class TouchOverlay: UIView {
             } else if t === lookTouch {
                 // a tap in the menus: a click where the finger is
                 if context.contains(.menu) && !lookMoved && Date().timeIntervalSince(lookStartTime) < 0.6 {
-                    m2_touch_cursor(Float(lookStart.x), Float(lookStart.y))
                     m2_touch_button(Int32(Mouse.left), 1)
                     m2_touch_button(Int32(Mouse.left), 0)
                 }

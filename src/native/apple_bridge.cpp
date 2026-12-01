@@ -38,6 +38,7 @@ void TouchLook(int dx, int dy);
 void CursorUnknown();
 void TouchCursorBy(float dx, float dy);
 void TouchTap(float x, float y);
+void TouchWheel(int steps);
 std::string ArenaUsage();
 }  // namespace native
 
@@ -121,6 +122,7 @@ void m2_look(float dx, float dy) {
 void m2_cursor_unknown(void) { native::CursorUnknown(); }
 void m2_cursor_by(float dx, float dy) { native::TouchCursorBy(dx, dy); }
 void m2_tap(float x, float y) { native::TouchTap(x, y); }
+void m2_wheel(int steps) { native::TouchWheel(steps); }
 
 // (The earlier key path, kept for reference: an event SDL's key state does not see.)
 [[maybe_unused]] static void PushKeyEvent(int scancode, int down) {
