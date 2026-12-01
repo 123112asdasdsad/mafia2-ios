@@ -120,6 +120,8 @@ final class LauncherController: UIViewController {
         toggle("Счётчик кадров и статистика", key: "stats", def: true)
         header("Управление")
         segment("В машине", key: "carControl", ["Джойстик", "Кнопки"], def: 0)
+        segment("Мини-карта", key: "radarCorner", ["Справа внизу", "Слева вверху"], def: 1)
+        toggle("«Действие» и «Сесть» только когда доступны", key: "contextActions", def: true)
         toggle("Подписи под кнопками", key: "labels", def: true)
         slider("Размер кнопок", key: "btnScale", min: 0.8, max: 1.4, def: 1.0)
         slider("Чувствительность камеры", key: "camGain", min: 0.4, max: 2.5, def: 1.0)
@@ -204,6 +206,7 @@ final class LauncherController: UIViewController {
         let limits = ["30", "60", "0"]
         setenv("MAFIA2RE_FPS_LIMIT", limits[min(2, max(0, d.object(forKey: "fpsChoice") as? Int ?? 1))], 1)
         setenv("MAFIA2RE_FPS_STABLE", (d.object(forKey: "fpsStable") as? Bool ?? true) ? "1" : "0", 1)
+        setenv("MAFIA2RE_RADAR_CORNER", (d.object(forKey: "radarCorner") as? Int ?? 1) == 1 ? "1" : "0", 1)
         setenv("MAFIA2RE_STATS", (d.object(forKey: "stats") as? Bool ?? true) ? "1" : "0", 1)
         return Int32(d.object(forKey: "gameLanguage") as? Int ?? 0)
     }

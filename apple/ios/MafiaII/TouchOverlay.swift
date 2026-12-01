@@ -149,6 +149,9 @@ final class TouchOverlay: UIView {
     private var gameMode = false, inCar = false, manualCar = false, stateKnown = false, lastPlayer = false
     private var lastPaused = false
     private var locked = false, unarmed = false, fighting = false
+    // what the game's own HUD offers right now (m2_script.cpp ReadHudActions): use/open, enter a car, climb
+    private var canAct = false, canEnter = false, canClimb = false
+    private var contextual: Bool { defaults.object(forKey: "contextActions") as? Bool ?? true }
     private var carButtons: Bool { defaults.integer(forKey: "carControl") == 1 }
     // layout editor
     private var editing = false, editSet = 0
@@ -350,6 +353,12 @@ final class TouchOverlay: UIView {
         if b.ctx.contains(.carKeys) { return c == .car && carButtons }
         if b.ctx.contains(.more) { return onFoot(c) && moreOpen }
         if b.ctx.contains(.weap) { return onFoot(c) && moreOpen && weaponOpen }
+        // "Действие" and "Сесть" only while the game offers them (a held button stays). "Сесть" stays visible
+        // until the game has reported a car once on this phone: that signal is not confirmed on a device yet.
+        if contextual && onFoot(c) && b.touch == nil {
+            if b.caption == "Действие" && !canAct { return false }
+            if b.caption == "Сесть" && !canEnter && defaults.bool(forKey: "seenEnterCar") { return false }
+        }
         if case .editStart = b.action { return c.contains(.menu) && !c.contains(.scene) }
         return !b.ctx.intersection(c.subtracting([.inMission, .scene])).isEmpty
     }
@@ -387,6 +396,12 @@ final class TouchOverlay: UIView {
         locked = player && s & 64 != 0
         unarmed = s & 256 != 0
         fighting = s & 512 != 0
+        let act = s & (1024 | 4096) != 0, enter = s & 2048 != 0, climb = s & 8192 != 0
+        if enter && !defaults.bool(forKey: "seenEnterCar") { defaults.set(true, forKey: "seenEnterCar") }
+        if act != canAct || enter != canEnter || climb != canClimb {
+            canAct = act; canEnter = enter; canClimb = climb
+            applyVisibility(force: true)
+        }
         // a hot phone lowers its clocks: hold a rate it can keep (d3d9.cpp paces to it)
         // (launcher switch "thermalCap": off leaves the rate alone)
         if defaults.object(forKey: "thermalCap") as? Bool ?? true {

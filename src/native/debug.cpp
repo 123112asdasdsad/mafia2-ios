@@ -27,6 +27,7 @@ extern std::atomic<float> g_fps;       // main.cpp
 int GameStateBits();                    // m2_script.cpp
 
 void InjectKey(SDL_Scancode sc, bool down);
+void InjectMouseMove(int dx, int dy);
 void DebugClick(int x, int y);
 std::string DebugTexture(uint32_t guest);
 void DebugDrawShot(int n);
@@ -345,6 +346,54 @@ void Run(const std::string& line) {
             fclose(f);
         }
         for (const std::string& l : lines) fputs(l.c_str(), g_out);
+    } else if (cmd == "hold") {  // hold NAME SECS: a key held down for SECS seconds
+        std::string name;
+        double secs = 1;
+        in >> name >> secs;
+        SDL_Scancode sc = SDL_GetScancodeFromName(name.c_str());
+        if (sc == SDL_SCANCODE_UNKNOWN) {
+            fprintf(g_out, "unknown key '%s'\n", name.c_str());
+        } else {
+            InjectKey(sc, true);
+            std::this_thread::sleep_for(std::chrono::milliseconds(int(secs * 1000)));
+            InjectKey(sc, false);
+            fprintf(g_out, "held %s %.1f s\n", name.c_str(), secs);
+        }
+    } else if (cmd == "look") {  // look DX DY: relative mouse motion (the camera), in 20 steps over a second
+        int dx = 0, dy = 0;
+        in >> dx >> dy;
+        for (int i = 0; i < 20; ++i) {
+            InjectMouseMove(dx / 20, dy / 20);
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        fprintf(g_out, "looked %d %d\n", dx, dy);
+    } else if (cmd == "f32") {  // f32 A [N]: N floats (with the raw dwords) from guest address A
+        uint32_t a = 0, n = 1;
+        in >> std::hex >> a;
+        in >> std::dec >> n;
+        for (uint32_t i = 0; i < n; ++i) {
+            uint32_t v = U32(a + 4 * i);
+            float f;
+            memcpy(&f, &v, 4);
+            fprintf(g_out, "%08x: %08x %g\n", a + 4 * i, v, double(f));
+        }
+    } else if (cmd == "w32" || cmd == "wf" || cmd == "w8") {  // w32 A HEX | wf A FLOAT | w8 A HEX: write guest memory (experiments)
+        uint32_t a = 0, v = 0;
+        in >> std::hex >> a;
+        uint8_t probe = 0;
+        if (!Safe(a, &probe, 1)) {
+            fprintf(g_out, "%08x is not readable\n", a);
+        } else if (cmd == "wf") {
+            float f = 0;
+            in >> std::dec >> f;
+            memcpy(&v, &f, 4);
+            W32(a, v);
+            fprintf(g_out, "%08x <- %g\n", a, double(f));
+        } else {
+            in >> std::hex >> v;
+            if (cmd == "w8") W8(a, uint8_t(v)); else W32(a, v);
+            fprintf(g_out, "%08x <- %x\n", a, v);
+        }
     } else if (cmd == "ping") {
         fprintf(g_out, "pong\n");
     } else {

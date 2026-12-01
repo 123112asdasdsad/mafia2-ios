@@ -233,6 +233,87 @@ static void ApplyLodScale(Ctx* c) {
     Log("video option LOD distance scale -> %.2f (setting lod_scale_pct)", scale);
 }
 
+// ---- the game's HUD (the object at [0x1cba618]; +0x54 the action/message panel, +0x58 the radar) ----
+// Found from the Lua bindings game.hud:ActionButtonsShow (0x899570) and RadarShow (0x8a44a0), which reach both
+// through that global. Vtables tell a live object from a stale pointer.
+namespace {
+constexpr uint32_t kHudGlobal = 0x1cba618, kHudPanelVtbl = 0x195ccc0, kHudRadarVtbl = 0x195d104, kHudWidgetVtbl = 0x195c3ec;
+bool GuestPtrOk(uint32_t p) { return p >= 0x10000u && !(p & 3) && p < 0xfff00000u; }
+uint32_t HudPart(uint32_t off, uint32_t vtbl) {
+    const uint32_t hud = R32(kHudGlobal);
+    if (!GuestPtrOk(hud)) return 0;
+    const uint32_t part = R32(hud + off);
+    return GuestPtrOk(part) && R32(part) == vtbl ? part : 0;
+}
+// The HUD offers: 1024 an ACTION prompt (key E), 2048 an ENTER_CAR prompt (key F), 4096 a BREAK prompt, 8192 a CLIMB prompt
+std::atomic<int> g_hud_bits{0};
+}  // namespace
+
+// The action prompts ("[E] Open the door", "[F] Get in"): the panel's update (0x8fc700) walks the player's available
+// actions every frame and claims a prompt slot for each (0x843410); the slots are 0x18 bytes each from panel + 0x240
+// (slots 21..34 in the game's numbering): byte +0 the prompt is shown, word +4 the control it names, dword +8 its text
+// id. A slot nobody claimed in a frame is switched off by the same update, so byte +0 is the game's own "this action
+// is on offer". The update gives each action kind a fixed slot pair and control (the control names are the exe's own,
+// 0xb2e0c0): kind 0 -> slots 21/31, ACTION (14); kind 1 -> 22/32 and kind 4 -> 25, ENTER_CAR (16);
+// kind 2 -> 23/33, BREAK (15; HIT_1 on a gamepad); kind 3 -> 24/34, CLIMB (9). Seen on the bench: slot 21 at a
+// shop's door ("[E] Open the door"); the car kinds are read from the code only.
+static void ReadHudActions() {
+    const uint32_t panel = HudPart(0x54, kHudPanelVtbl);
+    int bits = 0;
+    uint32_t mask = 0;
+    if (panel) {
+        for (uint32_t i = 0; i < 14; ++i)
+            if (R8(panel + 0x240 + i * 0x18) == 1) mask |= 1u << i;
+        if (mask & ((1u << 0) | (1u << 10))) bits |= 1024;             // ACTION: use, open, take, talk, buy
+        if (mask & ((1u << 1) | (1u << 11))) bits |= 2048;              // ENTER_CAR
+        if ((mask & (1u << 4)) && R16(panel + 0x240 + 4 * 0x18 + 4) == 16) bits |= 2048;  // kind 4: ENTER_CAR on foot (CAR_EXIT, 40, in a car)
+        if (mask & ((1u << 2) | (1u << 12))) bits |= 4096;             // BREAK: break in, kick
+        if (mask & ((1u << 3) | (1u << 13))) bits |= 8192;             // CLIMB
+    }
+    g_hud_bits.store(bits, std::memory_order_relaxed);
+    static uint32_t s_mask = 0;
+    if (mask != s_mask) {
+        std::string d;
+        for (uint32_t i = 0; i < 14; ++i)
+            if (mask & (1u << i)) {
+                char b[80];
+                const uint32_t r = panel + 0x240 + i * 0x18;
+                snprintf(b, sizeof b, " slot %u (control %u, text %u)", 21 + i, R16(r + 4), R32(r + 8));
+                d += b;
+            }
+        Log("hud actions: mask %04x, state bits %d:%s", mask, bits, d.empty() ? " none" : d.c_str());
+        s_mask = mask;
+    }
+}
+
+// Setting radar_corner: 0 the game's place (bottom right), 1 top left; radar_offset_x / radar_offset_y shift it from
+// that corner (thousandths of the screen's width / height, to the right / down). The radar's widgets hang off one root widget
+// (radar + 0xa0): position at +0x10 (screen fractions; the game sets it once from its layout's bottom-right anchor,
+// layout + 0xc4), size +0x18, pivot +0x3c. The root is mirrored to the opposite corner and its render node updated
+// by the game's own function (0x841380), whenever it sits at the game's place.
+static void ApplyRadarCorner(Ctx* c) {
+    static const int corner = SettingInt("radar_corner", 0);
+    if (corner != 1) return;
+    const uint32_t radar = HudPart(0x58, kHudRadarVtbl);
+    if (!radar) return;
+    const uint32_t root = R32(radar + 0xa0), layout = R32(radar + 4);
+    if (!GuestPtrOk(root) || !GuestPtrOk(layout) || R32(root) != kHudWidgetVtbl) return;
+    const float ax = RF32(layout + 0xc4), ay = RF32(layout + 0xc8);
+    const float x = RF32(root + 0x10), y = RF32(root + 0x14);
+    if (x != ax || y != ay) return;  // already moved (or not laid out by the game yet)
+    const float w = RF32(root + 0x18), h = RF32(root + 0x1c), px = RF32(root + 0x3c), py = RF32(root + 0x40);
+    if (!(w > 0.01f && w < 0.6f && h > 0.01f && h < 0.6f && ax > 0.5f && ax <= 1.0f && ay > 0.5f && ay <= 1.0f)) return;
+    // the widget covers [x - px*w, x - px*w + w]: the same margin from the left/top edge as it had from the right/bottom
+    static const float dx = float(SettingInt("radar_offset_x", 0)) / 1000.0f, dy = float(SettingInt("radar_offset_y", 0)) / 1000.0f;
+    const float nx = 1.0f - ax + 2.0f * px * w - w + dx, ny = 1.0f - ay + 2.0f * py * h - h + dy;
+    if (nx == ax && ny == ay) return;
+    WF32(root + 0x10, nx);
+    WF32(root + 0x14, ny);
+    W32(root + 0x180, R32(root + 0x180) | 1u);
+    GuestCallFrom(c, 0x841380u, {}, root);
+    Log("radar: moved to the top left corner: (%.3f, %.3f) -> (%.3f, %.3f), size %.3f x %.3f", x, y, nx, ny, w, h);
+}
+
 // The main thread's game tick: no Lua on the stack here, so a chunk can run on the main state.
 extern "C" void Hook_GameTick(Ctx* c) {
     t_tick_thread = true;
@@ -245,6 +326,10 @@ extern "C" void Hook_GameTick(Ctx* c) {
     if (frame < g_next_check || t_inside) return;
     g_next_check = frame + 4;  // the touch controls follow the game within a few frames
     ApplyCityDensity();
+    ReadHudActions();
+    t_inside = true;
+    ApplyRadarCorner(c);
+    t_inside = false;
     // The game runs several Lua states from this thread in turn. Each main thread seen is a candidate once it has
     // existed ~10 s; the one whose chunk finds a player is used from then on, while it stays alive.
     struct Cand {
@@ -307,9 +392,12 @@ namespace native {
 extern std::atomic<int> g_movies_open, g_menu_videos_open;
 int GameStateBits() {  // as nativeGameState: 1 player, 2 vehicle, 4 movie, 8 known; 16 a menu background plays;
                        // 32 the game is paused (its clock stopped, or its tick stopped reading the state)
+                       // 64 controls locked, 128 in cover, 256 unarmed, 512 fist fight (UpdateState); on foot the HUD's
+                       // prompts (ReadHudActions): 1024 ACTION (key E), 2048 ENTER_CAR (key F), 4096 BREAK, 8192 CLIMB
     int st = g_state.load(std::memory_order_relaxed);
     const uint64_t f = g_frames.load(std::memory_order_relaxed), sf = g_state_frame.load(std::memory_order_relaxed);
     if ((st & 1) && sf && f > sf + 30) st |= 32;
+    if ((st & 1) && !(st & (2 | 32 | 64))) st |= g_hud_bits.load(std::memory_order_relaxed);  // on foot, playing
     return st | (g_movies_open.load(std::memory_order_relaxed) > 0 ? 4 : 0) |
            (g_menu_videos_open.load(std::memory_order_relaxed) > 0 ? 16 : 0);
 }
