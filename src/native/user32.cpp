@@ -147,7 +147,15 @@ U(CharLowerBuffA) {
 }
 U(CallWindowProcA) { Return(c, GuestCall(Arg(c, 0), {Arg(c, 1), Arg(c, 2), Arg(c, 3), Arg(c, 4)}), 5); }
 U(DefWindowProcA) { Return(c, 0, 4); }
-U(ShowCursor) { Return(c, Arg(c, 0) ? 0 : 0xffffffffu, 1); }
+// ShowCursor: the game shows the cursor in its menus. The state is kept (the touch controls read it: CursorShown).
+std::atomic<int> g_cursor_count{0};
+U(ShowCursor) {
+    int n = Arg(c, 0) ? ++g_cursor_count : --g_cursor_count;
+    static int last = 1 << 30;
+    if ((n >= 0) != (last >= 0)) Log("ShowCursor(%u) -> %d", Arg(c, 0), n);
+    last = n;
+    Return(c, uint32_t(n), 1);
+}
 U(GetSystemMetrics) {
     int32_t i = int32_t(Arg(c, 0));
     uint32_t v = i == 0 ? uint32_t(g_width) : i == 1 ? uint32_t(g_height) : 0;  // SM_CXSCREEN / SM_CYSCREEN
@@ -247,6 +255,9 @@ std::vector<Scripted> LoadScript() {
 // While a scripted click runs, the cursor and the left button read back as the script sets them (GetCursorPos,
 // GetAsyncKeyState), not from the real mouse.
 struct { bool active = false, down = false; int x = 0, y = 0; } g_script_mouse;
+// The touch overlay's finger (input.cpp TouchCursor), in client coordinates: what GetCursorPos reads on a touch screen,
+// where SDL's own mouse never moves.
+struct { std::atomic<bool> active{false}; std::atomic<int> x{0}, y{0}; } g_touch_mouse;
 void RunScript() {
     static std::vector<Scripted> script = LoadScript();
     static uint64_t last = ~0ull;
@@ -539,6 +550,7 @@ U(ScreenToClient) { Return(c, 1, 2); }
 U(GetCursorPos) {
     int x = 0, y = 0;
     SDL_GetMouseState(&x, &y);
+    if (g_touch_mouse.active) x = g_touch_mouse.x, y = g_touch_mouse.y;
     if (g_script_mouse.active) x = g_script_mouse.x, y = g_script_mouse.y;
     W32(Arg(c, 0), uint32_t(x));
     W32(Arg(c, 0) + 4, uint32_t(y));
@@ -827,6 +839,12 @@ void InitClientSize(int window_w, int window_h) {
 #endif
 }
 
+void SetTouchCursorPos(int x, int y) {
+    g_touch_mouse.x = x;
+    g_touch_mouse.y = y;
+    g_touch_mouse.active = true;
+}
+
 // Debug console: a click at client coordinates (hover, press, release; the cursor reads back as the script sets it).
 void DebugClick(int x, int y) {
     uint32_t lp = uint32_t(y) << 16 | uint32_t(x & 0xffff);
@@ -857,6 +875,12 @@ void ClientSize(int* w, int* h) {
 
 // Where the frame goes in the window: the whole window, or a centred area of the frame's aspect ratio when the window
 // is wider (render_max_aspect). False: the whole window.
+// The real window in pixels (what PresentRect works in; SDL's window size can be in points).
+void WindowPixels(int* w, int* h) {
+    *w = g_window_w;
+    *h = g_window_h;
+}
+
 bool PresentRect(int* x, int* y, int* w, int* h) {
     static const bool fill = SettingInt("screen_fill", 0) != 0;  // "Экран: Растянуть": the 16:9 frame stretched over the window
     if (fill) return false;

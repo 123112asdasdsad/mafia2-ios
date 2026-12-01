@@ -17,6 +17,9 @@
 
 #include "guest.h"
 
+// SDL's own keyboard entry point (SDL_keyboard_c.h), the one its platform backends and Android's onNativeKeyDown use.
+extern "C" int SDL_SendKeyboardKey(Uint8 state, SDL_Scancode scancode);
+
 namespace native {
 extern std::atomic<float> g_fps;
 std::string StatsText();  // d3d9.cpp
@@ -27,6 +30,12 @@ extern std::mutex g_present_mutex;
 extern bool g_surface_gone;
 extern SDL_Window* g_sdl_window;
 int GameStateBits();  // m2_script.cpp
+void TouchCursor(float x, float y);         // input.cpp
+void TouchMouseButton(int button, bool down);
+void TouchLook(int dx, int dy);
+void CursorUnknown();
+void TouchCursorBy(float dx, float dy);
+void TouchTap(float x, float y);
 std::string ArenaUsage();
 }  // namespace native
 
@@ -80,8 +89,31 @@ void m2_surface_ready(void) {
 
 static uint32_t WindowId() { return g_sdl_window ? SDL_GetWindowID(g_sdl_window) : 0; }
 
-// A key by SDL scancode, as a keyboard would send it.
+// A key by SDL scancode, as a keyboard would send it: through SDL's keyboard, so its key state (what DirectInput
+// reads: dinput.cpp DikDown) follows too. A pushed SDL_KEYDOWN event only made the window message, and the game,
+// which reads the keys through DirectInput, never saw the touch buttons.
 void m2_key(int scancode, int down) {
+    SDL_SendKeyboardKey(down ? SDL_PRESSED : SDL_RELEASED, SDL_Scancode(scancode));
+}
+
+// The finger as the menu cursor (window points), its button, and camera deltas: input.cpp TouchCursor & co.
+void m2_touch_cursor(float x, float y) { native::TouchCursor(x, y); }
+void m2_touch_button(int button, int down) { native::TouchMouseButton(button, down != 0); }
+void m2_look(float dx, float dy) {
+    static float rest_x = 0, rest_y = 0;
+    dx += rest_x;
+    dy += rest_y;
+    int ix = int(dx), iy = int(dy);
+    rest_x = dx - float(ix);
+    rest_y = dy - float(iy);
+    if (ix || iy) native::TouchLook(ix, iy);
+}
+void m2_cursor_unknown(void) { native::CursorUnknown(); }
+void m2_cursor_by(float dx, float dy) { native::TouchCursorBy(dx, dy); }
+void m2_tap(float x, float y) { native::TouchTap(x, y); }
+
+// (The earlier key path, kept for reference: an event SDL's key state does not see.)
+[[maybe_unused]] static void PushKeyEvent(int scancode, int down) {
     SDL_Event e{};
     e.type = down ? SDL_KEYDOWN : SDL_KEYUP;
     e.key.windowID = WindowId();

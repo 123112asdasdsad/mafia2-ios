@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <chrono>
 #include <array>
 #include <deque>
@@ -16,6 +17,9 @@
 
 namespace native {
 bool PresentRect(int* x, int* y, int* w, int* h);  // user32.cpp
+void WindowPixels(int* w, int* h);                   // user32.cpp: the window in pixels
+void SetTouchCursorPos(int x, int y);                // user32.cpp: what GetCursorPos reads
+extern SDL_Window* g_sdl_window;
 
 void ClientSize(int* w, int* h);  // user32.cpp
 void PostWindowMessage(uint32_t msg, uint32_t wparam, uint32_t lparam);  // user32.cpp: to the main window
@@ -102,6 +106,17 @@ uint32_t ButtonState() {
     return mk;
 }
 
+// PresentRect is in the window's pixels (g_window_w/h); SDL's window size can be in points (iOS: a third of them).
+void ScaleToWindow(int ww, int wh, int* x, int* y, int* w, int* h) {
+    int pw = 0, ph = 0;
+    WindowPixels(&pw, &ph);
+    if (pw <= 0 || ph <= 0 || (pw == ww && ph == wh)) return;
+    *x = int(int64_t(*x) * ww / pw);
+    *w = int(int64_t(*w) * ww / pw);
+    *y = int(int64_t(*y) * wh / ph);
+    *h = int(int64_t(*h) * wh / ph);
+}
+
 // Window pixels -> the client coordinates the engine believes in.
 uint32_t PackPoint(SDL_Window* w, int x, int y) {
     int ww = 1, wh = 1, cw, ch;
@@ -109,6 +124,7 @@ uint32_t PackPoint(SDL_Window* w, int x, int y) {
     ClientSize(&cw, &ch);
     int px = 0, py = 0, pw = ww, ph = wh;
     if (PresentRect(&px, &py, &pw, &ph) && pw > 0 && ph > 0) {  // the frame sits in the middle of the window
+        ScaleToWindow(ww, wh, &px, &py, &pw, &ph);
         x = std::min(std::max(x - px, 0), pw - 1);
         y = std::min(std::max(y - py, 0), ph - 1);
         ww = pw;
@@ -120,12 +136,16 @@ uint32_t PackPoint(SDL_Window* w, int x, int y) {
 }
 
 std::atomic<int32_t> g_mouse_dx{0}, g_mouse_dy{0}, g_mouse_dz{0};
+std::atomic<int> g_cursor_slam{0};
+std::atomic<int32_t> g_look_dx{0}, g_look_dy{0};  // touch camera: handed over whole at the next read (no steps)  // reads left that push the cursor into the corner
 
 // The engine accelerates its cursor with the speed of the mouse, so a touch that jumps across the screen would land
 // anywhere: with mouse_step set (Android) a jump is fed in small steps, one per DirectInput read, at a speed with
 // constant gain.
 int MouseStep() {
-#ifdef __ANDROID__
+#if defined(__APPLE__) && M2_MOBILE  // iOS: no acceleration measured up to 50 deltas a read (pause menu, macOS)
+    static const int step = SettingInt("mouse_step", 48);
+#elif M2_MOBILE
     static const int step = SettingInt("mouse_step", 28);
 #else
     static const int step = SettingInt("mouse_step", 0);
@@ -205,7 +225,18 @@ bool DikDown(uint8_t dik) {
 }
 
 void TakeMouseMotion(int32_t* dx, int32_t* dy, int32_t* dz) {
+    if (int n = g_cursor_slam.load(); n > 0) {  // TouchCursor: into the top left corner, over a few reads
+        g_cursor_slam = n - 1;
+        if (SettingInt("touch_log", 0)) Log("touch: corner read, %d left", n - 1);
+        static const int slam = SettingInt("touch_slam_step", 400);
+        *dx = *dy = -slam;
+        *dz = 0;
+        g_last_motion = std::chrono::steady_clock::now();
+        return;
+    }
     int step = MouseStep();
+    static const bool touch_log = SettingInt("touch_log", 0) != 0;
+    if (touch_log && (g_mouse_dx.load() || g_mouse_dy.load())) Log("touch: read with %d,%d pending", g_mouse_dx.load(), g_mouse_dy.load());
     if (step > 0) {
         int32_t px = g_mouse_dx.load(), py = g_mouse_dy.load();
         *dx = std::max(-step, std::min(step, px));
@@ -218,6 +249,8 @@ void TakeMouseMotion(int32_t* dx, int32_t* dy, int32_t* dz) {
         *dy = g_mouse_dy.exchange(0);
     }
     *dz = g_mouse_dz.exchange(0);
+    *dx += g_look_dx.exchange(0);
+    *dy += g_look_dy.exchange(0);
     if (g_mouse_dx.load() == 0 && g_mouse_dy.load() == 0) FlushButtons();
 }
 
@@ -375,6 +408,119 @@ void ForwardInput(const SDL_Event& e) {
     }
 }
 
+// ---- touch screens (iOS TouchOverlay): the finger as the menu cursor ----
+// The engine's cursor follows DirectInput deltas only and stops at the edges of the frame, so an absolute position
+// has to be reached by deltas from a known place. The cursor is sent into the top left corner once (an overshoot
+// that the edge absorbs, in a few reads: one huge delta lost the cursor off the frame) and from then on moved by the difference between where it is and where the finger is, in
+// client pixels (measured on macOS at 960x600 in the pause menu: one delta moves it one client pixel, the same at 2
+// and at 50 deltas a frame; setting touch_cursor_pct scales that). Deltas go in steps (mouse_step), and a press waits
+// until the cursor has arrived (FlushButtons): the game clicks where its drawn cursor is, not at GetCursorPos. The camera moves the cursor unseen: after that it is
+// sent to the corner again.
+namespace {
+int g_cursor_x = -1, g_cursor_y = -1;  // where the engine's cursor is, in client pixels; -1: not known
+
+// Window points (SDL's window size) -> client pixels inside the presented frame.
+void WindowToClient(float x, float y, int* cx, int* cy) {
+    int ww = 1, wh = 1, cw = 1, ch = 1;
+    if (g_sdl_window) SDL_GetWindowSize(g_sdl_window, &ww, &wh);
+    ClientSize(&cw, &ch);
+    int px = 0, py = 0, pw = ww, ph = wh;
+    if (PresentRect(&px, &py, &pw, &ph) && pw > 0 && ph > 0) ScaleToWindow(ww, wh, &px, &py, &pw, &ph);
+    else px = py = 0, pw = ww, ph = wh;
+    *cx = std::min(std::max(int((x - px) * cw / std::max(pw, 1)), 0), cw - 1);
+    *cy = std::min(std::max(int((y - py) * ch / std::max(ph, 1)), 0), ch - 1);
+}
+}  // namespace
+
+void CursorUnknown() { g_cursor_x = g_cursor_y = -1; }
+
+// The cursor to the finger at window point (x, y).
+void TouchCursor(float x, float y) {
+    int tx, ty;
+    WindowToClient(x, y, &tx, &ty);
+    SetTouchCursorPos(tx, ty);
+    static const int mode = SettingInt("touch_deltas", 1);
+    if (!mode) {
+        g_cursor_x = tx;
+        g_cursor_y = ty;
+        PostWindowMessage(kWmMouseMove, ButtonState(), uint32_t(ty) << 16 | uint32_t(tx));
+        return;
+    }
+    if (g_cursor_x < 0) {
+        g_mouse_dx = 0;
+        g_mouse_dy = 0;
+        static const int reads = SettingInt("touch_slam_reads", 6);
+        if (reads > 0) {  // into the corner first
+            g_cursor_slam = reads;
+            g_cursor_x = g_cursor_y = 0;
+        } else {  // the engine starts its cursor in the middle of the frame
+            int cw = 1, ch = 1;
+            ClientSize(&cw, &ch);
+            g_cursor_x = cw / 2;
+            g_cursor_y = ch / 2;
+        }
+    }
+    static const double gain = SettingInt("touch_cursor_pct", 100) / 100.0;
+    g_mouse_dx += int32_t(lround((tx - g_cursor_x) * gain));
+    g_mouse_dy += int32_t(lround((ty - g_cursor_y) * gain));
+    g_cursor_x = tx;
+    g_cursor_y = ty;
+    static const bool log = SettingInt("touch_log", 0) != 0;
+    if (log) Log("touch: window (%.0f, %.0f) -> client (%d, %d)", x, y, tx, ty);
+    // No WM_MOUSEMOVE at the finger: the engine moved its cursor by that too, on top of the deltas (twice as far).
+}
+
+// A mouse button (SDL_BUTTON_LEFT/MIDDLE/RIGHT) at the cursor; it reaches the game once the cursor is there.
+void TouchMouseButton(int button, bool down) {
+    uint32_t msg = button == SDL_BUTTON_LEFT    ? (down ? kWmLButtonDown : kWmLButtonUp)
+                   : button == SDL_BUTTON_RIGHT ? (down ? kWmRButtonDown : kWmRButtonUp)
+                   : button == SDL_BUTTON_MIDDLE ? (down ? kWmMButtonDown : kWmMButtonUp)
+                                                 : 0;
+    if (!msg) return;
+    int x = std::max(g_cursor_x, 0), y = std::max(g_cursor_y, 0);
+    Mouse(msg, ButtonState(), uint32_t(y) << 16 | uint32_t(x));
+}
+
+// Camera: raw deltas (the stepped feed keeps them from being accelerated); the cursor is lost track of.
+void TouchLook(int dx, int dy) {
+    g_look_dx += dx;
+    g_look_dy += dy;
+    CursorUnknown();
+}
+
+// The menus' trackpad: the cursor moves as far over the frame as the finger did (window points -> client pixels;
+// the engine adds its own acceleration, as with a real mouse).
+void TouchCursorBy(float dx, float dy) {
+    int ww = 1, wh = 1, cw = 1, ch = 1;
+    if (g_sdl_window) SDL_GetWindowSize(g_sdl_window, &ww, &wh);
+    ClientSize(&cw, &ch);
+    int px = 0, py = 0, pw = ww, ph = wh;
+    if (PresentRect(&px, &py, &pw, &ph) && pw > 0 && ph > 0) ScaleToWindow(ww, wh, &px, &py, &pw, &ph);
+    else pw = ww, ph = wh;
+    static double rx = 0, ry = 0;
+    rx += double(dx) * cw / std::max(pw, 1);
+    ry += double(dy) * ch / std::max(ph, 1);
+    int ix = int(rx), iy = int(ry);
+    rx -= ix;
+    ry -= iy;
+    g_mouse_dx += ix;
+    g_mouse_dy += iy;
+}
+
+// A tap in the menus: a click at the finger, the way the debug console clicks (user32.cpp DebugClick): the cursor
+// position the game reads back (GetCursorPos) and the window messages carry the finger's place, whatever the drawn
+// cursor does.
+void TouchTap(float x, float y) {
+    int tx, ty;
+    WindowToClient(x, y, &tx, &ty);
+    SetTouchCursorPos(tx, ty);
+    const uint32_t lp = uint32_t(ty) << 16 | uint32_t(tx);
+    PostWindowMessage(kWmMouseMove, ButtonState(), lp);
+    g_last_motion = std::chrono::steady_clock::now();  // the press waits a moment after the move (FlushButtons)
+    Mouse(kWmLButtonDown, ButtonState(), lp);
+    Mouse(kWmLButtonUp, ButtonState(), lp);
+}
+
 // Presses or releases a key as if it came from the keyboard: window message and DirectInput state.
 void InjectKey(SDL_Scancode sc, bool down) {
     g_injected[sc] = down;
@@ -385,7 +531,6 @@ void InjectKey(SDL_Scancode sc, bool down) {
 }
 
 // Scripted mouse (autoplay.cpp): a relative move, or a button (SDL_BUTTON_LEFT/RIGHT) at the window centre.
-extern SDL_Window* g_sdl_window;
 void InjectMouseMove(int dx, int dy) {
     SDL_Event e{};
     e.type = SDL_MOUSEMOTION;

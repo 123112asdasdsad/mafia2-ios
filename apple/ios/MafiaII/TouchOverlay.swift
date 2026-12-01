@@ -1,8 +1,13 @@
-// Touch controls over the game, ported from the Android build (android/java/com/mafia2re/game/TouchControls.java):
-// the same buttons, keys and situations (on foot, in a car, menus, the "more" and weapon rows), a movement stick on
-// the left that presses W/A/S/D (sprint at the rim), the camera on the right half as relative mouse motion, and in
-// the menus the finger as the mouse cursor. Input goes to the host through apple_bridge.cpp as SDL events.
-// The controls hide while a game controller is connected and fade out during movies.
+// Touch controls over the game, after the Android build (android/java/com/mafia2re/game/TouchControls.java): the same
+// keys and places, with icons, and the set of buttons follows what is on screen:
+//   movie      a skip button (Enter, then Esc if the movie still plays)
+//   menus      arrows, OK (Enter), back (Esc), "to the game" once a mission runs; a tap clicks where the finger is,
+//              a drag moves the game's cursor like a trackpad
+//   on foot    stick on the left, camera on the right, fire/aim/action/jump/... on the right
+//   in a car   pedals, handbrake, horn, exit, radio, ...
+// Buttons are layers made once; a press only changes a layer's colour, so the game's main thread (which also runs
+// UIKit here) does no drawing work per touch. The game turns the run loop with a zero timeout, so changes are
+// committed explicitly (CATransaction.flush) after every touch and tick.
 import CoreHaptics
 import GameController
 import UIKit
@@ -19,129 +24,214 @@ final class TouchOverlay: UIView {
         static let lctrl = 224, lshift = 225
     }
     enum Mouse { static let left = 1, middle = 2, right = 3 }
+
     struct Ctx: OptionSet {
         let rawValue: Int
         static let foot = Ctx(rawValue: 1), car = Ctx(rawValue: 2), menu = Ctx(rawValue: 4)
-        static let more = Ctx(rawValue: 8), weap = Ctx(rawValue: 16)
+        static let more = Ctx(rawValue: 8), weap = Ctx(rawValue: 16), movie = Ctx(rawValue: 32)
+        static let inMission = Ctx(rawValue: 64)  // with .menu: only while a mission runs (the pause menu)
+    }
+
+    enum Action {
+        case key(Int), mouse(Int), moreRow, weaponRow, skip, toGame, pause
     }
 
     final class Button {
-        let label: String, key: Int, mouse: Int
+        let symbol: String, caption: String
+        let action: Action
         let fromRight: Bool, dx: CGFloat, fromBottom: Bool, dy: CGFloat, radius: CGFloat
         let ctx: Ctx
         var center = CGPoint.zero
-        var r: CGFloat = 0
         var touch: UITouch?
-        init(_ label: String, key: Int = 0, mouse: Int = 0, right: Bool, _ dx: CGFloat, bottom: Bool, _ dy: CGFloat,
-             _ radius: CGFloat, _ ctx: Ctx) {
-            self.label = label; self.key = key; self.mouse = mouse
+        let layer = CAShapeLayer()
+        let icon = CALayer()
+        let text = CATextLayer()
+        init(_ symbol: String, _ caption: String, _ action: Action, right: Bool, _ dx: CGFloat, bottom: Bool,
+             _ dy: CGFloat, _ radius: CGFloat, _ ctx: Ctx) {
+            self.symbol = symbol; self.caption = caption; self.action = action
             self.fromRight = right; self.dx = dx; self.fromBottom = bottom; self.dy = dy; self.radius = radius
             self.ctx = ctx
         }
-        var isRowToggle: Bool { key == 0 && mouse == 0 }
         func hit(_ p: CGPoint) -> Bool {
             let x = p.x - center.x, y = p.y - center.y
-            return x * x + y * y <= r * r * 1.25
+            return x * x + y * y <= radius * radius * 1.4
         }
+        var isKey: Int? { if case .key(let k) = action { return k } else { return nil } }
     }
 
-    // Positions in points from a corner, as the Android layout's dp offsets (TouchControls.buttons).
+    // Places in points from a corner, as the Android layout's dp offsets (TouchControls.buttons).
     private let buttons: [Button] = [
-        Button("ПАУЗА", key: SC.escape, right: true, 92, bottom: false, 34, 17, [.foot, .car, .menu]),
-        Button("ОК", key: SC.enter, right: true, 136, bottom: false, 34, 17, .menu),
-        Button("КАРТА", key: SC.m, right: true, 136, bottom: false, 34, 17, [.foot, .car]),
-        Button("ОРУЖИЕ", right: true, 180, bottom: false, 34, 17, [.foot, .car]),
-        Button("ЕЩЁ", right: true, 224, bottom: false, 34, 17, .foot),
-        Button("ГРАНАТА", key: SC.one, right: true, 224, bottom: false, 78, 17, .more),
-        Button("КАМЕРА", mouse: Mouse.middle, right: true, 92, bottom: false, 78, 17, .more),
-        Button("ПРИСЕД", key: SC.c, right: true, 180, bottom: false, 78, 17, .more),
-        Button("БЕГ", key: SC.lshift, right: true, 136, bottom: false, 78, 17, .more),
-        Button("ОГОНЬ", mouse: Mouse.left, right: true, 66, bottom: true, 66, 34, [.foot, .car]),
-        Button("ПРИЦЕЛ", mouse: Mouse.right, right: true, 164, bottom: true, 60, 24, [.foot, .car]),
-        Button("ДЕЙСТВИЕ", key: SC.e, right: true, 136, bottom: true, 136, 22, .foot),
-        Button("ПРЫЖОК", key: SC.space, right: true, 62, bottom: true, 162, 22, .foot),
-        Button("СЕСТЬ", key: SC.f, right: true, 240, bottom: true, 104, 19, .foot),
-        Button("УКРЫТИЕ", key: SC.lctrl, right: true, 182, bottom: true, 200, 19, .foot),
-        Button("ОБОЙМА", key: SC.r, right: true, 96, bottom: true, 236, 17, .foot),
-        Button("УДАР", key: SC.q, right: true, 238, bottom: true, 32, 19, .foot),
-        Button("РУЧНИК", key: SC.space, right: true, 136, bottom: true, 136, 24, .car),
-        Button("ВЫЙТИ", key: SC.f, right: true, 62, bottom: true, 162, 20, .car),
-        Button("СИГНАЛ", key: SC.e, right: true, 240, bottom: true, 104, 17, .car),
-        Button("ЛИМИТ", key: SC.l, right: true, 312, bottom: false, 34, 17, .car),
-        Button("ГАЗ", key: SC.w, right: true, 182, bottom: true, 200, 24, .car),
-        Button("ТОРМОЗ", key: SC.s, right: true, 96, bottom: true, 236, 20, .car),
-        Button("КАМЕРА", mouse: Mouse.middle, right: true, 224, bottom: false, 34, 17, .car),
-        Button("РАДИО", key: SC.period, right: true, 268, bottom: false, 34, 17, .car),
-        Button("НАЗАД", key: SC.lshift, right: true, 240, bottom: true, 32, 17, .car),
-        Button("ВИНТОВКИ", key: SC.kp2, right: true, 224, bottom: false, 122, 19, .weap),
-        Button("КУЛАКИ", key: SC.kp4, right: true, 180, bottom: false, 122, 19, .weap),
-        Button("ПИСТОЛЕТЫ", key: SC.kp6, right: true, 136, bottom: false, 122, 19, .weap),
-        Button("АВТОМАТЫ", key: SC.kp8, right: true, 92, bottom: false, 122, 19, .weap),
-        Button("ВВЕРХ", key: SC.up, right: false, 120, bottom: true, 190, 26, .menu),
-        Button("ВНИЗ", key: SC.down, right: false, 120, bottom: true, 70, 26, .menu),
-        Button("ВЛЕВО", key: SC.left, right: false, 60, bottom: true, 130, 26, .menu),
-        Button("ВПРАВО", key: SC.right, right: false, 180, bottom: true, 130, 26, .menu),
+        // top row, on foot / in a car
+        Button("pause.fill", "Пауза", .pause, right: true, 92, bottom: false, 34, 18, [.foot, .car]),
+        Button("map.fill", "Карта", .key(SC.m), right: true, 136, bottom: false, 34, 18, [.foot, .car]),
+        Button("square.grid.2x2.fill", "Оружие", .weaponRow, right: true, 180, bottom: false, 34, 18, [.foot, .car]),
+        Button("ellipsis", "Ещё", .moreRow, right: true, 224, bottom: false, 34, 18, .foot),
+        Button("forward.end.fill", "Пропуск", .key(SC.enter), right: true, 268, bottom: false, 34, 18, .foot),
+        // the "more" row
+        Button("flame.fill", "Граната", .key(SC.one), right: true, 224, bottom: false, 80, 18, .more),
+        Button("camera.metering.center.weighted", "Камера", .mouse(Mouse.middle), right: true, 92, bottom: false, 80, 18, .more),
+        Button("arrow.down.to.line", "Присесть", .key(SC.c), right: true, 180, bottom: false, 80, 18, .more),
+        Button("figure.run", "Бег", .key(SC.lshift), right: true, 136, bottom: false, 80, 18, .more),
+        // on foot
+        Button("burst.fill", "Огонь", .mouse(Mouse.left), right: true, 66, bottom: true, 66, 34, [.foot, .car]),
+        Button("scope", "Прицел", .mouse(Mouse.right), right: true, 164, bottom: true, 60, 24, [.foot, .car]),
+        Button("hand.raised.fill", "Действие", .key(SC.e), right: true, 136, bottom: true, 136, 23, .foot),
+        Button("arrow.up", "Прыжок", .key(SC.space), right: true, 62, bottom: true, 162, 23, .foot),
+        Button("car.fill", "Сесть", .key(SC.f), right: true, 240, bottom: true, 104, 20, .foot),
+        Button("shield.lefthalf.filled", "Укрытие", .key(SC.lctrl), right: true, 182, bottom: true, 200, 20, .foot),
+        Button("arrow.triangle.2.circlepath", "Перезарядка", .key(SC.r), right: true, 96, bottom: true, 236, 18, .foot),
+        Button("figure.boxing", "Удар", .key(SC.q), right: true, 238, bottom: true, 32, 20, .foot),
+        // in a car
+        Button("parkingsign", "Ручник", .key(SC.space), right: true, 136, bottom: true, 136, 25, .car),
+        Button("door.left.hand.open", "Выйти", .key(SC.f), right: true, 62, bottom: true, 162, 21, .car),
+        Button("megaphone.fill", "Сигнал", .key(SC.e), right: true, 240, bottom: true, 104, 18, .car),
+        Button("gauge.with.dots.needle.33percent", "Лимит", .key(SC.l), right: true, 312, bottom: false, 34, 18, .car),
+        Button("chevron.up.2", "Газ", .key(SC.w), right: true, 182, bottom: true, 200, 25, .car),
+        Button("chevron.down.2", "Тормоз", .key(SC.s), right: true, 96, bottom: true, 236, 21, .car),
+        Button("video.fill", "Вид", .mouse(Mouse.middle), right: true, 224, bottom: false, 34, 18, .car),
+        Button("radio.fill", "Радио", .key(SC.period), right: true, 268, bottom: false, 34, 18, .car),
+        Button("arrow.uturn.backward", "Назад", .key(SC.lshift), right: true, 240, bottom: true, 32, 18, .car),
+        // weapon row (the game's numpad weapon groups)
+        Button("scope", "Винтовки", .key(SC.kp2), right: true, 224, bottom: false, 126, 20, .weap),
+        Button("hand.raised.fill", "Кулаки", .key(SC.kp4), right: true, 180, bottom: false, 126, 20, .weap),
+        Button("p.circle.fill", "Пистолеты", .key(SC.kp6), right: true, 136, bottom: false, 126, 20, .weap),
+        Button("a.circle.fill", "Автоматы", .key(SC.kp8), right: true, 92, bottom: false, 126, 20, .weap),
+        // menus: arrows on the left, OK and back on the right
+        Button("chevron.up", "", .key(SC.up), right: false, 110, bottom: true, 178, 27, .menu),
+        Button("chevron.down", "", .key(SC.down), right: false, 110, bottom: true, 62, 27, .menu),
+        Button("chevron.left", "", .key(SC.left), right: false, 52, bottom: true, 120, 27, .menu),
+        Button("chevron.right", "", .key(SC.right), right: false, 168, bottom: true, 120, 27, .menu),
+        Button("checkmark", "OK", .key(SC.enter), right: true, 70, bottom: true, 80, 32, .menu),
+        Button("arrow.uturn.backward", "Назад", .key(SC.escape), right: true, 150, bottom: true, 54, 23, .menu),
+        Button("play.fill", "В игру", .toGame, right: true, 70, bottom: false, 40, 22, [.menu, .inMission]),
+        // movies
+        Button("forward.end.fill", "Пропустить", .skip, right: true, 70, bottom: true, 70, 32, .movie),
     ]
 
-    // settings (UserDefaults; the Android build's gear menu has the same ones)
+    // settings (UserDefaults)
     private let defaults = UserDefaults.standard
     private var camGain: CGFloat { CGFloat(defaults.object(forKey: "camGain") as? Double ?? 1.0) }
     private var invertY: Bool { defaults.bool(forKey: "invertY") }
     private var autoRun: Bool { defaults.object(forKey: "autoRun") as? Bool ?? true }
+    private var opacity: CGFloat { CGFloat(defaults.object(forKey: "opacity") as? Double ?? 0.6) }
 
     // situation (m2_game_state)
     private var gameMode = false, inCar = false, manualCar = false, stateKnown = false, lastPlayer = false
     private var movie = false, moreOpen = false, weaponOpen = false
-    private var showDuringMovieUntil = Date.distantPast
     private var padConnected = false
 
     // stick
-    private let stickR: CGFloat = 60
-    private var stickHome = CGPoint.zero, stickCenter = CGPoint.zero, knob = CGPoint.zero
+    private let stickR: CGFloat = 62
+    private var stickHome = CGPoint.zero, stickCenter = CGPoint.zero
     private var stickTouch: UITouch?
     private var dirDown = [false, false, false, false]  // W A S D
     private var stickRun = false, runButtonHeld = false, shiftDown = false
-    // camera / menu cursor
+    private let stickBase = CAShapeLayer(), stickKnob = CAShapeLayer()
+    // camera / menu trackpad
     private var lookTouch: UITouch?
-    private var lookLast = CGPoint.zero
-    private var mouseDown = false
+    private var lookLast = CGPoint.zero, lookStart = CGPoint.zero
+    private var lookStartTime = Date.distantPast
+    private var lookMoved = false
 
     private let haptic = UIImpactFeedbackGenerator(style: .light)
     private let fpsLabel = UILabel()
     private var link: CADisplayLink?
+    private var shownCtx: Ctx = []
+
+    private static let ink = UIColor(red: 0.93, green: 0.89, blue: 0.80, alpha: 1)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isMultipleTouchEnabled = true
         backgroundColor = .clear
         isOpaque = false
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for b in buttons { makeLayers(b) }
+        stickBase.fillColor = UIColor(white: 0, alpha: 0.18).cgColor
+        stickBase.strokeColor = Self.ink.withAlphaComponent(0.5).cgColor
+        stickBase.lineWidth = 1.5
+        stickBase.path = UIBezierPath(ovalIn: CGRect(x: -stickR, y: -stickR, width: stickR * 2, height: stickR * 2)).cgPath
+        stickKnob.fillColor = Self.ink.withAlphaComponent(0.45).cgColor
+        stickKnob.path = UIBezierPath(ovalIn: CGRect(x: -26, y: -26, width: 52, height: 52)).cgPath
+        layer.addSublayer(stickBase)
+        layer.addSublayer(stickKnob)
+        CATransaction.commit()
         fpsLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-        fpsLabel.textColor = UIColor(white: 1, alpha: 0.9)
+        fpsLabel.textColor = UIColor(white: 1, alpha: 0.92)
         fpsLabel.numberOfLines = 0
         fpsLabel.backgroundColor = UIColor(white: 0, alpha: 0.45)
         fpsLabel.isHidden = true  // shown once the host has statistics (setting stats)
+        fpsLabel.isUserInteractionEnabled = false
         addSubview(fpsLabel)
         link = CADisplayLink(target: self, selector: #selector(tick))
-        link?.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 15)
+        link?.preferredFrameRateRange = CAFrameRateRange(minimum: 20, maximum: 30)
         link?.add(to: .main, forMode: .common)
         NotificationCenter.default.addObserver(self, selector: #selector(padsChanged),
-                                               name: .GCControllerDidConnect, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(padsChanged),
                                                name: .GCControllerDidDisconnect, object: nil)
+        haptic.prepare()
+        applyVisibility(force: true)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    // A listed controller is not proof of one in the hand: iOS lists a "Gamepad MFi" with none connected (seen in the
-    // simulator; on the phone the touch controls never showed). The touch controls hide once a controller is actually
-    // used and come back at the next touch of the screen.
-    @objc private func padsChanged() {
-        if padConnected && GCController.controllers().isEmpty {
-            padConnected = false
-            setNeedsDisplay()
+    private func makeLayers(_ b: Button) {
+        let r = b.radius
+        b.layer.path = UIBezierPath(ovalIn: CGRect(x: -r, y: -r, width: r * 2, height: r * 2)).cgPath
+        b.layer.lineWidth = 1.5
+        b.layer.bounds = CGRect(x: -r, y: -r, width: r * 2, height: r * 2)
+        let side = r * 1.05
+        let cfg = UIImage.SymbolConfiguration(pointSize: side, weight: .semibold)
+        if let img = UIImage(systemName: b.symbol, withConfiguration: cfg)?
+            .withTintColor(Self.ink, renderingMode: .alwaysOriginal) {
+            let fit = min(side / img.size.width, side / img.size.height, 1)
+            let w = img.size.width * fit, h = img.size.height * fit
+            // SF Symbols have no bitmap of their own (cgImage is nil): draw one, tinted
+            let fmt = UIGraphicsImageRendererFormat()
+            fmt.scale = UIScreen.main.scale
+            let bitmap = UIGraphicsImageRenderer(size: img.size, format: fmt).image { _ in
+                img.draw(in: CGRect(origin: .zero, size: img.size))
+            }
+            b.icon.contents = bitmap.cgImage
+            b.icon.contentsScale = bitmap.scale
+            b.icon.contentsGravity = .resizeAspect
+            b.icon.frame = CGRect(x: -w / 2, y: -h / 2 - (b.ctx.contains(.weap) ? 4 : 0), width: w, height: h)
+            b.layer.addSublayer(b.icon)
         }
+        // a caption only where an icon cannot say it alone: the weapon groups, OK
+        if b.ctx.contains(.weap) || b.caption == "OK" || b.icon.contents == nil {
+            b.text.string = b.caption
+            b.text.fontSize = b.ctx.contains(.weap) ? 7 : 9
+            b.text.font = UIFont.systemFont(ofSize: 9, weight: .bold)
+            b.text.alignmentMode = .center
+            b.text.foregroundColor = Self.ink.cgColor
+            b.text.contentsScale = UIScreen.main.scale
+            let y: CGFloat = b.icon.contents == nil ? -6 : (b.ctx.contains(.weap) ? r * 0.35 : r * 0.42)
+            b.text.frame = CGRect(x: -r, y: y, width: r * 2, height: 12)
+            if b.caption == "OK" { b.icon.isHidden = false; b.text.isHidden = true }
+            b.layer.addSublayer(b.text)
+        }
+        b.layer.isHidden = true
+        layer.addSublayer(b.layer)
+        paint(b)
     }
 
+    private func paint(_ b: Button) {
+        let pressed = b.touch != nil
+        let o = opacity
+        b.layer.fillColor = UIColor(white: 0, alpha: pressed ? 0.6 : 0.32 * o + 0.1).cgColor
+        b.layer.strokeColor = Self.ink.withAlphaComponent(pressed ? 1 : o).cgColor
+        b.layer.lineWidth = pressed ? 2.5 : 1.5
+        b.icon.opacity = Float(pressed ? 1 : min(1, o + 0.3))
+        b.layer.setAffineTransform(pressed ? CGAffineTransform(scaleX: 0.92, y: 0.92) : .identity)
+    }
+
+    @objc private func padsChanged() {
+        if padConnected && GCController.controllers().isEmpty { padConnected = false; applyVisibility(force: true) }
+    }
+
+    // A listed controller is not proof of one in the hand (iOS lists a "Gamepad MFi" with none connected): the touch
+    // controls hide once a controller is actually used and come back at the next touch.
     private func padInUse() -> Bool {
         for c in GCController.controllers() {
             guard let g = c.extendedGamepad else { continue }
@@ -157,115 +247,160 @@ final class TouchOverlay: UIView {
         super.layoutSubviews()
         let inset = safeAreaInsets
         let w = bounds.width, h = bounds.height
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         for b in buttons {
-            b.r = b.radius
             let x = b.fromRight ? w - inset.right - b.dx : inset.left + b.dx
             let y = b.fromBottom ? h - inset.bottom - b.dy : inset.top + b.dy
             b.center = CGPoint(x: x, y: y)
+            b.layer.position = b.center
         }
-        stickHome = CGPoint(x: inset.left + 130, y: h - inset.bottom - 120)
-        if stickTouch == nil { stickCenter = stickHome; knob = stickHome }
-        fpsLabel.frame = CGRect(x: inset.left + 8, y: inset.top + 4, width: 120, height: 14)
-        setNeedsDisplay()
+        stickHome = CGPoint(x: inset.left + 140, y: h - inset.bottom - 118)
+        if stickTouch == nil { stickCenter = stickHome; placeStick(knob: stickHome) }
+        CATransaction.commit()
+        placeLabel()
+    }
+
+    private func placeLabel() {
+        let size = fpsLabel.sizeThatFits(CGSize(width: bounds.width / 2, height: 200))
+        fpsLabel.frame = CGRect(x: safeAreaInsets.left + 8, y: safeAreaInsets.top + 6, width: size.width, height: size.height)
+    }
+
+    private func placeStick(knob: CGPoint) {
+        stickBase.position = stickCenter
+        stickKnob.position = knob
     }
 
     // ---- situation ----
-    private var context: Ctx { !gameMode ? .menu : (inCar ? .car : .foot) }
-
-    private var movieHidden: Bool { movie && Date() > showDuringMovieUntil }
+    private var context: Ctx {
+        if movie { return .movie }
+        if !gameMode { return lastPlayer ? [.menu, .inMission] : .menu }
+        return inCar ? .car : .foot
+    }
 
     private func visible(_ b: Button) -> Bool {
         if padConnected { return false }
         let c = context
-        let here = !b.ctx.intersection(c).isEmpty
-            || (b.ctx.contains(.more) && c == .foot && moreOpen)
-            || (b.ctx.contains(.weap) && (c == .foot || c == .car) && weaponOpen)
-        return here && !movieHidden
+        if c.contains(.movie) { return b.ctx.contains(.movie) }
+        if b.ctx.contains(.inMission) { return c.contains(.inMission) }
+        if b.ctx.contains(.more) { return c == .foot && moreOpen }
+        if b.ctx.contains(.weap) { return (c == .foot || c == .car) && weaponOpen }
+        return !b.ctx.intersection(c.subtracting(.inMission)).isEmpty
+    }
+
+    private func applyVisibility(force: Bool = false) {
+        let c = context
+        let key = Ctx(rawValue: c.rawValue | (moreOpen ? 128 : 0) | (weaponOpen ? 256 : 0) | (padConnected ? 512 : 0))
+        if !force && key == shownCtx { return }
+        shownCtx = key
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for b in buttons { b.layer.isHidden = !visible(b) }
+        let stickShown = !padConnected && (c == .foot || c == .car)
+        stickBase.isHidden = !stickShown
+        stickKnob.isHidden = !stickShown
+        CATransaction.commit()
     }
 
     @objc private func tick() {
         if let parent = superview {  // SDL re-adds its view controller's view over us (ShellHooks.swift)
-            if parent.subviews.last !== self {
-                parent.bringSubviewToFront(self)
-                NSLog("m2 overlay: raised above %@", String(describing: type(of: parent.subviews[parent.subviews.count - 2])))
-            }
+            if parent.subviews.last !== self { parent.bringSubviewToFront(self) }
             if frame != parent.bounds { frame = parent.bounds }
         }
         let s = Int(m2_game_state())
-        let before = context, wasHidden = movieHidden
+        let before = context
         stateKnown = s & 8 != 0
         let player = s & 1 != 0
         if stateKnown && player != lastPlayer {
             lastPlayer = player
-            gameMode = player  // into a mission: game controls; back to the menus: menu controls
+            gameMode = player  // into a mission: game controls; back to the main menu: menu controls
         }
         inCar = stateKnown ? s & 2 != 0 : manualCar
         movie = s & 4 != 0
-        if context != before {
-            moreOpen = false
-            weaponOpen = false
-            for b in buttons where b.touch != nil && !visible(b) { release(b) }
-            if !gameMode, stickTouch != nil { releaseStick() }
-            if inCar && stickRun { setRun(stick: false, button: runButtonHeld) }
+        if let forced = ProcessInfo.processInfo.environment["M2_OVERLAY_CTX"] {  // test aid (simulator screenshots)
+            gameMode = forced != "menu"; inCar = forced == "car"; movie = forced == "movie"
+            weaponOpen = forced == "car"; moreOpen = forced == "foot"
         }
+        if context != before { situationChanged() }
         if !padConnected && padInUse() {
             padConnected = true
             releaseAll()
-            setNeedsDisplay()
         }
         var stats = [CChar](repeating: 0, count: 512)
         if m2_stats_text(&stats, Int32(stats.count)) > 0 {
             let text = String(cString: stats)
             if text != fpsLabel.text {
                 fpsLabel.text = text
-                let size = fpsLabel.sizeThatFits(CGSize(width: bounds.width - 16, height: 200))
-                fpsLabel.frame = CGRect(x: safeAreaInsets.left + 8, y: safeAreaInsets.top + 4, width: size.width, height: size.height)
+                placeLabel()
             }
             fpsLabel.isHidden = false
         }
-        if context != before || wasHidden != movieHidden { setNeedsDisplay() }
-        // The game owns the main thread and turns the run loop only through SDL_PumpEvents, with a zero timeout: the
-        // run loop never gets to the point where Core Animation commits, so UIKit changes (the buttons, the label)
-        // never reach the screen. Commit them here, from the display link.
+        applyVisibility()
         CATransaction.flush()
+    }
+
+    private func situationChanged() {
+        moreOpen = false
+        weaponOpen = false
+        for b in buttons where b.touch != nil && !visible(b) { release(b) }
+        if !(context == .foot || context == .car), stickTouch != nil { releaseStick() }
+        if inCar && stickRun { setRun(stick: false, button: runButtonHeld) }
+        if context.contains(.menu) { m2_cursor_unknown() }
     }
 
     // ---- input to the host ----
     private func key(_ sc: Int, _ down: Bool) { m2_key(Int32(sc), down ? 1 : 0) }
-
-    private func mouseButton(_ button: Int, _ down: Bool, at p: CGPoint) {
-        m2_mouse_button(Int32(button), down ? 1 : 0, Float(p.x), Float(p.y))
+    private func tapKey(_ sc: Int) {
+        key(sc, true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { self.key(sc, false) }
     }
 
     private func press(_ b: Button, _ t: UITouch) {
         b.touch = t
+        paint(b)
         haptic.impactOccurred()
-        if b.isRowToggle {  // ЕЩЁ / ОРУЖИЕ: open their row, close the other
-            let weapons = b.label == "ОРУЖИЕ"
-            weaponOpen = weapons && !weaponOpen
-            moreOpen = !weapons && !moreOpen
-            return
+        switch b.action {
+        case .moreRow:
+            moreOpen.toggle(); weaponOpen = false
+        case .weaponRow:
+            weaponOpen.toggle(); moreOpen = false
+        case .skip:
+            tapKey(SC.enter)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {  // a movie that Enter does not end: Esc
+                if m2_game_state() & 4 != 0 { self.tapKey(SC.escape) }
+            }
+        case .toGame:
+            gameMode = true
+        case .pause:
+            key(SC.escape, true)
+        case .mouse(let m):
+            m2_touch_button(Int32(m), 1)
+        case .key(let k):
+            if b.ctx.contains(.weap) { weaponOpen = false }
+            if k == SC.f && !stateKnown { manualCar.toggle() }  // the game cannot tell: guess
+            if k == SC.lshift && b.ctx.contains(.more) { setRun(stick: stickRun, button: true) } else { key(k, true) }
         }
-        if b.ctx.contains(.weap) { weaponOpen = false }
-        if b.key == SC.f && !stateKnown { manualCar.toggle() }  // the game cannot tell: guess
-        if b.mouse != 0 { mouseButton(b.mouse, true, at: lookLast) }
-        else if b.key == SC.lshift { setRun(stick: stickRun, button: true) }
-        else { key(b.key, true) }
+        applyVisibility()
     }
 
     private func release(_ b: Button) {
         b.touch = nil
-        if b.isRowToggle { return }
-        if b.key == SC.escape && gameMode {  // the pause menu opens: menu controls
-            key(b.key, false)
+        paint(b)
+        switch b.action {
+        case .moreRow, .weaponRow, .skip, .toGame:
+            break
+        case .pause:  // the pause menu opens: menu controls
+            key(SC.escape, false)
             releaseAll()
             gameMode = false
-            return
+            situationChanged()
+        case .mouse(let m):
+            m2_touch_button(Int32(m), 0)
+        case .key(let k):
+            if k == SC.f && !stateKnown { inCar = manualCar }
+            if k == SC.lshift && b.ctx.contains(.more) { setRun(stick: stickRun, button: false) } else { key(k, false) }
         }
-        if b.key == SC.f && !stateKnown { inCar = manualCar }
-        if b.mouse != 0 { mouseButton(b.mouse, false, at: lookLast) }
-        else if b.key == SC.lshift { setRun(stick: stickRun, button: false) }
-        else { key(b.key, false) }
+        applyVisibility()
     }
 
     private func setRun(stick: Bool, button: Bool) {
@@ -282,7 +417,10 @@ final class TouchOverlay: UIView {
         var dx = p.x - stickCenter.x, dy = p.y - stickCenter.y
         let len = (dx * dx + dy * dy).squareRoot()
         if len > stickR { dx *= stickR / len; dy *= stickR / len }
-        knob = CGPoint(x: stickCenter.x + dx, y: stickCenter.y + dy)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        placeStick(knob: CGPoint(x: stickCenter.x + dx, y: stickCenter.y + dy))
+        CATransaction.commit()
         let dead = stickR * 0.3
         let want = [dy < -dead, dx < -dead, dy > dead, dx > dead]
         let keys = [SC.w, SC.a, SC.s, SC.d]
@@ -299,41 +437,42 @@ final class TouchOverlay: UIView {
         stickTouch = nil
         updateStick(stickCenter)
         stickCenter = stickHome
-        knob = stickHome
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        placeStick(knob: stickHome)
+        CATransaction.commit()
     }
 
     private func releaseAll() {
         for b in buttons where b.touch != nil { release(b) }
         if stickTouch != nil { releaseStick() }
         setRun(stick: false, button: false)
-        if lookTouch != nil && !gameMode && mouseDown { mouseButton(Mouse.left, false, at: lookLast); mouseDown = false }
         lookTouch = nil
+        applyVisibility(force: true)
     }
 
     // ---- touches ----
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        if padConnected { padConnected = false }  // the screen is touched: the touch controls are back
-        if movie { showDuringMovieUntil = Date().addingTimeInterval(3); setNeedsDisplay() }
+        if padConnected { padConnected = false; applyVisibility(force: true) }  // the touch controls are back
+        let c = context
         for t in touches {
             let p = t.location(in: self)
             if let b = buttons.first(where: { visible($0) && $0.touch == nil && $0.hit(p) }) {
                 press(b, t)
-            } else if gameMode && !padConnected && stickTouch == nil && p.x < bounds.width * 0.4 {
+            } else if (c == .foot || c == .car) && stickTouch == nil && p.x < bounds.width * 0.42
+                        && p.y > bounds.height * 0.3 {
                 stickTouch = t
                 stickCenter = p  // the stick appears under the thumb
-                knob = p
                 updateStick(p)
-            } else if lookTouch == nil {
+            } else if lookTouch == nil && !c.contains(.movie) {
                 lookTouch = t
                 lookLast = p
-                if !gameMode {  // menus: the finger is the cursor, a touch is a click
-                    m2_mouse_move(Float(p.x), Float(p.y), 0)
-                    mouseButton(Mouse.left, true, at: p)
-                    mouseDown = true
-                }
+                lookStart = p
+                lookStartTime = Date()
+                lookMoved = false
             }
         }
-        setNeedsDisplay()
+        CATransaction.flush()
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -342,16 +481,18 @@ final class TouchOverlay: UIView {
             if t === stickTouch {
                 updateStick(p)
             } else if t === lookTouch {
-                if gameMode {
-                    let g = 1.5 * camGain
-                    m2_mouse_move(Float((p.x - lookLast.x) * g), Float((p.y - lookLast.y) * g * (invertY ? -1 : 1)), 1)
+                let dx = p.x - lookLast.x, dy = p.y - lookLast.y
+                if !lookMoved && hypot(p.x - lookStart.x, p.y - lookStart.y) > 8 { lookMoved = true }
+                if context.contains(.menu) {
+                    if lookMoved { m2_touch_cursor(Float(p.x), Float(p.y)) }
                 } else {
-                    m2_mouse_move(Float(p.x), Float(p.y), 0)
+                    let g = 2.0 * camGain
+                    m2_look(Float(dx * g), Float(dy * g * (invertY ? -1 : 1)))
                 }
                 lookLast = p
             }
         }
-        setNeedsDisplay()
+        CATransaction.flush()
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -361,44 +502,24 @@ final class TouchOverlay: UIView {
             } else if t === stickTouch {
                 releaseStick()
             } else if t === lookTouch {
-                if mouseDown { mouseButton(Mouse.left, false, at: lookLast); mouseDown = false }
+                // a tap in the menus: a click where the finger is
+                if context.contains(.menu) && !lookMoved && Date().timeIntervalSince(lookStartTime) < 0.6 {
+                    m2_touch_cursor(Float(lookStart.x), Float(lookStart.y))
+                    m2_touch_button(Int32(Mouse.left), 1)
+                    m2_touch_button(Int32(Mouse.left), 0)
+                }
                 lookTouch = nil
             }
         }
-        setNeedsDisplay()
+        CATransaction.flush()
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        touchesEnded(touches, with: event)
-    }
-
-    // ---- drawing ----
-    override func draw(_ rect: CGRect) {
-        guard let c = UIGraphicsGetCurrentContext() else { return }
-        let ink = UIColor(red: 0.90, green: 0.86, blue: 0.78, alpha: 1)
-        let opacity = CGFloat(defaults.object(forKey: "opacity") as? Double ?? 0.55)
-        for b in buttons where visible(b) {
-            let pressed = b.touch != nil
-            let r = CGRect(x: b.center.x - b.r, y: b.center.y - b.r, width: b.r * 2, height: b.r * 2)
-            c.setFillColor(UIColor(white: 0, alpha: (pressed ? 0.55 : 0.30) * opacity * 1.6).cgColor)
-            c.fillEllipse(in: r)
-            c.setStrokeColor(ink.withAlphaComponent(pressed ? 1 : opacity).cgColor)
-            c.setLineWidth(pressed ? 2.5 : 1.5)
-            c.strokeEllipse(in: r.insetBy(dx: 1, dy: 1))
-            let font = UIFont.systemFont(ofSize: max(7, min(11, b.r * 0.42)), weight: .semibold)
-            let text = NSAttributedString(string: b.label, attributes: [
-                .font: font, .foregroundColor: ink.withAlphaComponent(pressed ? 1 : opacity + 0.2)])
-            let size = text.size()
-            text.draw(at: CGPoint(x: b.center.x - size.width / 2, y: b.center.y - size.height / 2))
+        for t in touches {
+            if let b = buttons.first(where: { $0.touch === t }) { release(b) }
+            else if t === stickTouch { releaseStick() }
+            else if t === lookTouch { lookTouch = nil }
         }
-        if gameMode && !padConnected && !movieHidden {
-            let base = CGRect(x: stickCenter.x - stickR, y: stickCenter.y - stickR, width: stickR * 2, height: stickR * 2)
-            c.setStrokeColor(ink.withAlphaComponent(opacity * 0.8).cgColor)
-            c.setLineWidth(1.5)
-            c.strokeEllipse(in: base)
-            let k: CGFloat = 26
-            c.setFillColor(ink.withAlphaComponent(stickTouch != nil ? 0.6 : opacity * 0.5).cgColor)
-            c.fillEllipse(in: CGRect(x: knob.x - k, y: knob.y - k, width: k * 2, height: k * 2))
-        }
+        CATransaction.flush()
     }
 }

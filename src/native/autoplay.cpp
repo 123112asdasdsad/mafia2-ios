@@ -29,6 +29,9 @@ namespace native {
 void InjectKey(SDL_Scancode sc, bool down);
 void InjectMouseMove(int dx, int dy);
 void InjectMouseButton(int button, bool down);
+void TouchCursor(float x, float y);  // input.cpp: the iOS touch overlay's menu cursor
+void TouchMouseButton(int button, bool down);
+void TouchTap(float x, float y);
 int GameStateBits();
 
 namespace {
@@ -202,6 +205,16 @@ void Start(const std::string& line) {
             a.click = Button(arg);
             a.until = After(0.15);
         }
+    } else if (op == "touch") {  // touch X Y: the menu cursor to window point (X, Y), as a finger on iOS
+        float x = 0, y = 0;
+        in >> x >> y;
+        TouchCursor(x, y);
+    } else if (op == "tap") {  // tap X Y: a menu click at window point (X, Y), as a finger tap on iOS
+        float x = 0, y = 0;
+        in >> x >> y;
+        TouchTap(x, y);
+    } else if (op == "tdown" || op == "tup") {  // the left button at the touch cursor
+        TouchMouseButton(SDL_BUTTON_LEFT, op == "tdown");
     } else if (op == "shot") {
         in >> a.shot_name;
         if (a.shot_name.empty()) a.shot_name = "shot";

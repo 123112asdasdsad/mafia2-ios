@@ -283,10 +283,12 @@ M(GetProperty) {
 }
 M(SetProperty) { Return(c, kDI_OK, 3); }
 M(Acquire) {
+    if (!Dev(Arg(c, 0))->acquired) Log("dinput: Acquire %s", Dev(Arg(c, 0))->kind == Kind::Mouse ? "mouse" : "keyboard/other");
     Dev(Arg(c, 0))->acquired = true;
     Return(c, kDI_OK, 1);
 }
 M(Unacquire) {
+    if (Dev(Arg(c, 0))->acquired) Log("dinput: Unacquire %s", Dev(Arg(c, 0))->kind == Kind::Mouse ? "mouse" : "keyboard/other");
     Dev(Arg(c, 0))->acquired = false;
     Return(c, kDI_OK, 1);
 }

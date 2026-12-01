@@ -13,3 +13,16 @@ void m2_key(int scancode, int down);
 void m2_mouse_move(float x, float y, int relative);
 // 1 left, 2 middle, 3 right
 void m2_mouse_button(int button, int down, float x, float y);
+// Touch input that the game reads the way it reads a mouse (input.cpp):
+// a mouse button (1 left, 2 middle, 3 right) at the game's cursor
+void m2_touch_button(int button, int down);
+// camera deltas in points, handed over whole at the next read
+void m2_look(float dx, float dy);
+// the menus' trackpad: the cursor moves as far over the frame as the finger, in window points
+void m2_cursor_by(float dx, float dy);
+// a menu click at a window point
+void m2_tap(float x, float y);
+// the cursor's place is no longer known (after the camera moved it)
+void m2_cursor_unknown(void);
+// the game's cursor to a window point (it travels there by deltas; a button pressed next waits for it)
+void m2_touch_cursor(float x, float y);
