@@ -2,6 +2,16 @@
 // the host address space at kGuestBase (RECOMP_FLAT_MEMORY, RECOMP_GUEST_BASE): a guest address is an offset into it.
 #pragma once
 
+// Phone builds (Android, iOS): the mobile defaults (render size, 16:9 frame, display modes of the render size).
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+#define M2_MOBILE 1
+#else
+#define M2_MOBILE 0
+#endif
+
 #include <atomic>
 #include <cstdarg>
 #include <cstdint>

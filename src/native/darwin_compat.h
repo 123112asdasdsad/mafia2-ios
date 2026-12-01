@@ -65,13 +65,14 @@ static inline ssize_t process_vm_readv(pid_t pid, const struct iovec* local, uns
 #endif
 static inline uint64_t M2AvailPhysBytes(void) {
 #if TARGET_OS_IPHONE
-    return (uint64_t)os_proc_available_memory();
-#else
+    // 0 in the simulator (no jetsam limit there) and for a process without a limit: then the system's free pages.
+    uint64_t limited = (uint64_t)os_proc_available_memory();
+    if (limited) return limited;
+#endif
     vm_statistics64_data_t vs;
     mach_msg_type_number_t n = HOST_VM_INFO64_COUNT;
     if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vs, &n) != KERN_SUCCESS) return 0;
     return ((uint64_t)vs.free_count + vs.inactive_count) * (uint64_t)vm_page_size;
-#endif
 }
 
 // The memory this process is charged with (its footprint, what jetsam counts), in bytes; for the statistics panel.

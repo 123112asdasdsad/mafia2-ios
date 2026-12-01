@@ -1,3 +1,4 @@
+#include <string>
 // Imports that mafia2.exe needs on top of what the Spore-derived shims had: ANSI kernel32 leftovers of its
 // static MSVC CRT, a few user32/gdi32 calls, Winsock (real BSD sockets), DirectSound ordinals, COM.
 #include <arpa/inet.h>
@@ -134,6 +135,19 @@ F(GetCPInfo) {  // single-byte code pages only (the CRT asks for 1252/437 while 
 F(GetOEMCP) { Return(c, 437, 0); }
 F(ExitProcess) {
     Log("ExitProcess(%u = %#x) called from %08x", Arg(c, 0), Arg(c, 0), R32(c->esp));  // guest return address
+    {   // the callers further up: words on the guest stack that point into the exe's code (a rough backtrace)
+        std::string trail;
+        for (uint32_t i = 1, n = 0; i < 2048 && n < 24; ++i) {
+            const uint32_t v = R32(c->esp + i * 4);
+            if (v >= 0x401000 && v < 0x18dc000) {
+                char b[12];
+                snprintf(b, sizeof b, " %08x", v);
+                trail += b;
+                ++n;
+            }
+        }
+        Log("ExitProcess: code addresses on the stack:%s", trail.c_str());
+    }
     fflush(nullptr);
     _exit(int(Arg(c, 0)));
 }

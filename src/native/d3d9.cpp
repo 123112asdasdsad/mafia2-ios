@@ -846,7 +846,7 @@ void AdaptDesc(const TexAdapt& a, UINT level, D3DSURFACE_DESC* d) {
 // the render size (render_height) first, then 540p/720p/900p/1080p at the screen's aspect ratio. Its default
 // fullscreen choice, the back buffer and the window client area then agree, and touch coordinates map 1:1.
 bool OverrideModes() {
-#ifdef __ANDROID__
+#if M2_MOBILE
     static const bool on = SettingInt("override_modes", 1) != 0;
 #else
     static const bool on = SettingInt("override_modes", 0) != 0;

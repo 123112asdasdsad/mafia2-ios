@@ -280,6 +280,7 @@ void PumpSdl() {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_QUIT || e.type == SDL_APP_TERMINATING) {
+            Log("sdl: %s: closing the game window", e.type == SDL_QUIT ? "SDL_QUIT" : "SDL_APP_TERMINATING");
             Post(kMainWindow, kWmClose, 0, 0);
 #ifdef __APPLE__
             // Cmd+Q, the window's close button, kill/pkill (SDL turns SIGTERM into SDL_QUIT): the game closes its window
@@ -450,6 +451,7 @@ U(PostMessageA) {
 }
 U(SendMessageA) { Return(c, Send(Arg(c, 0), Arg(c, 1), Arg(c, 2), Arg(c, 3)), 4); }
 U(PostQuitMessage) {
+    Log("PostQuitMessage(%u) from %08x", Arg(c, 0), R32(c->esp));
     Post(0, kWmQuit, Arg(c, 0), 0);
     Return(c, 0, 1);
 }
@@ -786,7 +788,7 @@ void PostWindowMessage(uint32_t msg, uint32_t wparam, uint32_t lparam) { Post(kM
 // real window size elsewhere) makes it render smaller, keeping the window's aspect ratio; DXVK scales the frame to
 // the window when presenting.
 void InitClientSize(int window_w, int window_h) {
-#ifdef __ANDROID__
+#if M2_MOBILE
     int rh = SettingInt("render_height", 540);
 #else
     int rh = SettingInt("render_height", 0);
@@ -799,7 +801,7 @@ void InitClientSize(int window_w, int window_h) {
         // The game draws at most 16:9 and pillarboxes a wider frame itself: at 20:9 a quarter of every full-screen
         // pass was black bars. With render_max_aspect (16:9 on Android) it renders 16:9 and the bars come from
         // presenting into the middle of the window (PresentRect).
-#ifdef __ANDROID__
+#if M2_MOBILE
         const bool limit = SettingInt("render_max_aspect", 1) != 0;
 #else
         const bool limit = SettingInt("render_max_aspect", 0) != 0;
@@ -810,11 +812,12 @@ void InitClientSize(int window_w, int window_h) {
         g_height = window_h;
     }
     Log("render size %dx%d (window %dx%d)", g_width, g_height, window_w, window_h);
-#ifdef __ANDROID__
+#if M2_MOBILE
     // The game keeps its resolution in videoconfig.cfg and otherwise takes the real screen size: 2400x1080 here, which
     // is what it rendered at while render_height only changed the window. Set it before the game reads the file.
     if (g_data_dir) {
-        std::string dir = std::string(g_data_dir) + "/userdata";
+        std::string dir = Setting("userdata_dir", "");
+        if (dir.empty()) dir = std::string(g_data_dir) + "/userdata";
         for (const char* part : {"", "/2K Games", "/2K Games/Mafia II", "/2K Games/Mafia II/Saves"}) mkdir((dir + part).c_str(), 0775);
         if (FILE* f = fopen((dir + "/2K Games/Mafia II/Saves/videoconfig.cfg").c_str(), "w")) {
             fprintf(f, "0 0 %d %d 1 0 0 1", g_width, g_height);

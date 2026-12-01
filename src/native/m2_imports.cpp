@@ -170,6 +170,13 @@ void px_NxCreateApexSDK(Ctx* c) {  // (desc, errorCode*): stdcall, 2 argument dw
 }
 
 // ---- GetCommandLineW ----
+// MessageBoxW (hWnd, text, caption, type): the game's error dialogs. Answered OK as before, but the text is logged:
+// a dialog no one sees is otherwise a silent exit.
+void u_MessageBoxW(Ctx* c) {
+    Log("MessageBoxW(\"%s\", \"%s\", type %x) from %08x", Arg(c, 2) ? WideToUtf8(Arg(c, 2), -1).c_str() : "",
+        Arg(c, 1) ? WideToUtf8(Arg(c, 1), -1).c_str() : "", Arg(c, 3), R32(c->esp));
+    Return(c, 1, 4);
+}
 void k_GetCommandLineW(Ctx* c) {
     static uint32_t line = 0;
     if (!line) {
@@ -351,7 +358,7 @@ const ImportDef kM2[] = {
     {"user32.dll", "GetParent", Ret<1, 0>},
     {"dsound.dll", "DirectSoundEnumerateA", ds_DirectSoundEnumerateA},
     {"dsound.dll", "DirectSoundCaptureCreate8", Ret<3, 0x88780078u>}, {"dsound.dll", "DirectSoundCaptureCreate", Ret<3, 0x88780078u>},
-    {"dsound.dll", "DirectSoundCaptureEnumerateA", Ret<2, 0>}, {"user32.dll", "MessageBoxW", Ret<4, 1>}, {"user32.dll", "EnumDisplayDevicesA", Ret<4, 0>},
+    {"dsound.dll", "DirectSoundCaptureEnumerateA", Ret<2, 0>}, {"user32.dll", "MessageBoxW", u_MessageBoxW}, {"user32.dll", "EnumDisplayDevicesA", Ret<4, 0>},
     {"cudart32_30_9.dll", "__cudaRegisterFatBinary", cu_RegisterFatBinary}, {"cudart32_30_9.dll", "cudaCreateChannelDesc", cu_CreateChannelDesc},
     {"cudart32_30_9.dll", "cudaGetLastError", Ret<0, 0>}, {"cudart32_30_9.dll", "cudaGetDeviceCount", cu_GetDeviceCount},
     {"cudart32_30_9.dll", "cudaBindTexture", Ret<5, 38>},
