@@ -584,8 +584,10 @@ extern "C" void Native_10016340(Ctx* c) { NativeMemmove(c); }
 // to the lowest of all three: the GPU is the limit on phones (low has about a fifth fewer render passes than high).
 // game_detail (the settings panel's "Графика игры": 0 low, 1 medium, 2 high) sets all three; a game_* key wins over it.
 static void ForceVideoOption(Ctx* c, const char* key, const int (&by_detail)[3], const char* what) {
-#ifdef __ANDROID__
+#if defined(__ANDROID__)
     const int detail = native::SettingInt("game_detail", 0);
+#elif M2_MOBILE  // iOS: medium (iPhone 16 Pro Max: the city at ~45 fps on the desktop's high, CPU-bound in draws)
+    const int detail = native::SettingInt("game_detail", 1);
 #else
     const int detail = native::SettingInt("game_detail", -1);
 #endif
@@ -619,8 +621,10 @@ extern "C" void Hook_RendererSetup(Ctx* c) {
 // NpCloth::setSolverIterations would; without it game_detail picks: low 2, medium 3, high the game's 5
 // (PC bench: 25.5 fps -> 29.4 at 3, 30.1 at 2).
 extern "C" void Hook_ClothSolve(Ctx* c) {
-#ifdef __ANDROID__
+#if defined(__ANDROID__)
     static const int detail = native::SettingInt("game_detail", 0);
+#elif M2_MOBILE  // iOS: medium (iPhone 16 Pro Max: the city at ~45 fps on the desktop's high, CPU-bound in draws)
+    static const int detail = native::SettingInt("game_detail", 1);
 #else
     static const int detail = native::SettingInt("game_detail", -1);
 #endif

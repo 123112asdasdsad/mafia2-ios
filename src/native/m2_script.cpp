@@ -154,8 +154,10 @@ uint32_t MainThread(uint32_t L) {
 // city_density (percent; default by game_detail: low 50, medium 75, high 100) scales them: whenever a script writes a
 // new value (not the one written here last) it is taken as the original and scaled again.
 static void ApplyCityDensity() {
-#ifdef __ANDROID__
+#if defined(__ANDROID__)
     const int detail = SettingInt("game_detail", 0);
+#elif M2_MOBILE  // iOS: medium (iPhone 16 Pro Max: the city at ~45 fps on the desktop's high, CPU-bound in draws)
+    const int detail = SettingInt("game_detail", 1);
 #else
     const int detail = SettingInt("game_detail", -1);
 #endif
