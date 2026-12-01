@@ -6,6 +6,8 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 
 #include "guest.h"
@@ -40,7 +42,10 @@ uint32_t Eval(Ctx* c, uint32_t L, const std::string& src, std::string& out) {
 const char kStateChunk[] = R"(local p = game and game.game and game.game:GetActivePlayer()
 if not p then return "0|" end
 local tok, t = pcall(game.game.GetMissionTime, game.game)
-local ts = "|t=" .. (tok and tostring(t) or "?")
+local function q(n) local k, f = pcall(function() return p[n] end)
+  if k and type(f) == "function" then local a, v = pcall(f, p) if a then return tostring(v) end end return "?" end
+local ts = "|x=" .. q("InventoryGetSelected") .. "," .. q("IsInCover") .. "," .. q("AreControlsLocked") .. ","
+  .. q("GetControlStyleStr") .. "|t=" .. (tok and tostring(t) or "?")
 local ok, o = pcall(p.GetOwner, p)
 if ok and o ~= nil and o ~= p then return "3|" .. tostring(o) .. ts end
 return "1|" .. tostring(ok) .. ":" .. tostring(o) .. ts)";
@@ -90,8 +95,27 @@ int UpdateState(Ctx* c, uint32_t L, bool publish = true) {
     }
     if ((bits & 1) && !clock.empty() && clock != "?" && frame - s_clock_frame > 40) bits |= 32;
     g_state_frame.store(frame, std::memory_order_relaxed);
-    g_state.store(bits, std::memory_order_relaxed);
-    const std::string shown = tpos == std::string::npos ? out : out.substr(0, tpos);
+    // "|x=<selected weapon>,<in cover>,<controls locked>,<control style>": the situation for the touch controls.
+    // 64 the player's controls are locked (a scripted scene, a shop's menu), 128 in cover, 256 no weapon in hand
+    // (weapon 1 and below: fists).
+    const size_t xpos = out.find("|x=");
+    std::string extra = xpos == std::string::npos ? std::string() : out.substr(xpos + 3, (tpos == std::string::npos ? out.size() : tpos) - xpos - 3);
+    {
+        char sel[32] = "", cover[16] = "", locked[16] = "";
+        sscanf(extra.c_str(), "%31[^,],%15[^,],%15[^,]", sel, cover, locked);
+        if (bits & 1) {
+            if (!strcmp(locked, "true")) bits |= 64;
+            if (!strcmp(cover, "true")) bits |= 128;
+            if (sel[0] && sel[0] != '?' && atoi(sel) <= 1) bits |= 256;
+        }
+        g_state.store(bits, std::memory_order_relaxed);
+    }
+    static std::string s_extra;
+    if (extra != s_extra) {
+        Log("player situation: weapon,cover,locked,style = %s", extra.c_str());
+        s_extra = extra;
+    }
+    const std::string shown = xpos == std::string::npos ? (tpos == std::string::npos ? out : out.substr(0, tpos)) : out.substr(0, xpos);
     if (shown != g_last_state || ((bits & 32) != 0) != g_last_paused) {
         Log("player state: status %u: %.200s%s", status, shown.c_str(), bits & 32 ? " (paused)" : "");
         g_last_state = shown;
