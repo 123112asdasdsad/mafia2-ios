@@ -410,3 +410,38 @@ extern "C" JNIEXPORT jint JNICALL Java_com_mafia2re_game_TouchControls_nativeGam
     return native::g_state.load(std::memory_order_relaxed) | (native::g_movies_open.load(std::memory_order_relaxed) > 0 ? 4 : 0);
 }
 #endif
+
+// ---- wide_view: cutscenes over the whole frame ----
+// Past 16:9 the game is Hor+ by itself (0x10e92f0 widens the FOV by aspect / (16/9)), but in a cutscene it covers
+// the sides with two black bars down to 16:9: the cutscene view's per-frame update (0x1151db0, slot 30 of the vtable
+// 0x1908198; its tail 0x114e4e0 calls 0x10ec810(16/9)) shows them while its window (view + 0x1c) has flag 0x20 at
+// + 0x10, and hides them otherwise. The scene behind the bars is rendered anyway. With wide_view = 1 the flag is
+// cleared before each update; wide_cutscenes = 0 keeps the bars (cutscenes are staged for 16:9).
+namespace native {
+namespace {
+constexpr uint32_t kCutsceneViewVtbl = 0x1908198, kCutsceneViewUpdate = 0x1151db0;
+RecompFn g_cutscene_view_update = nullptr;
+
+void WideCutsceneViewUpdate(Ctx* c) {
+    const uint32_t view = c->ecx;
+    if (GuestPtrOk(view) && R32(view) == kCutsceneViewVtbl) {
+        const uint32_t window = R32(view + 0x1c);
+        if (GuestPtrOk(window)) {
+            const uint32_t flags = R32(window + 0x10);
+            if (flags & 0x20u) W32(window + 0x10, flags & ~0x20u);
+        }
+    }
+    g_cutscene_view_update(c);
+}
+}  // namespace
+
+void InstallWideView() {
+    if (!SettingInt("wide_view", 0) || !SettingInt("wide_cutscenes", 1)) return;
+    g_cutscene_view_update = RecompOverride(kCutsceneViewUpdate, WideCutsceneViewUpdate);
+    if (!g_cutscene_view_update) {
+        Log("wide_view: 0x%08x is not a recompiled function; cutscenes keep their 16:9 bars", kCutsceneViewUpdate);
+        return;
+    }
+    Log("wide_view: cutscenes without the 16:9 bars");
+}
+}  // namespace native

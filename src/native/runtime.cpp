@@ -224,6 +224,21 @@ static uint32_t FollowThunks(uint32_t target) {
 }
 
 
+// Replaces the recompiled function behind `va` for every indirect call (vtables, callbacks: RecompDispatch) and
+// returns the original, which the replacement calls itself. Direct calls inside the recompiled code do not come
+// here. To be called at startup, before guest code runs (the recent-targets table would keep the old function).
+RecompFn native::RecompOverride(uint32_t va, RecompFn fn) {
+    RecompLookup(0);  // builds the table
+    for (uint32_t h = HashOf(va);; h = (h + 1) & ((1u << kHashBits) - 1)) {
+        if (g_hash[h].va == va) {
+            RecompFn old = g_hash[h].fn;
+            g_hash[h].fn = fn;
+            return old;
+        }
+        if (!g_hash[h].va) return nullptr;
+    }
+}
+
 extern "C" void RecompDispatch(Ctx* ctx, uint32_t target) {
     // Import calls first (D3D alone makes 20 000-30 000 a frame): straight to the handler, no hash probes.
     if (native::InImportArea(target)) {

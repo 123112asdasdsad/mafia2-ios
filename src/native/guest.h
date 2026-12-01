@@ -76,6 +76,9 @@ GuestThread* AttachThread(uint32_t stack_size);
 // Hang diagnostics (watchdog.cpp): guest threads register themselves; the watchdog watches the frame counter.
 void RegisterGuestThread();
 
+RecompFn RecompOverride(uint32_t va, RecompFn fn);  // runtime.cpp: a host function in place of an indirectly called one
+void InstallWideView();                              // m2_script.cpp: setting wide_view
+
 // ---- calls into guest code ----
 // Calls the recompiled function at `va` with stdcall/cdecl arguments on the current guest thread's stack; returns
 // eax (edx in *edx_out when given). ecx is passed for thiscall.

@@ -818,7 +818,11 @@ void InitClientSize(int window_w, int window_h) {
 #else
         const bool limit = SettingInt("render_max_aspect", 0) != 0;
 #endif
-        if (limit && window_w * 9 > window_h * 16) g_width = (rh * 16 / 9 + 4) & ~7;
+        // wide_view = 1: the whole window's aspect ratio instead. The game is Hor+ past 16:9 by itself (0x10e92f0
+        // widens the camera's FOV by aspect / (16/9) when the back buffer is wider than 16:9), so the 3D view fills
+        // the frame unstretched; its menus and HUD keep their 16:9 layout in the middle, videos stay pillarboxed.
+        static const bool wide = SettingInt("wide_view", 0) != 0;
+        if (limit && !wide && window_w * 9 > window_h * 16) g_width = (rh * 16 / 9 + 4) & ~7;
     } else {
         g_width = window_w;
         g_height = window_h;

@@ -512,6 +512,16 @@ int main(int argc, char** argv) {
 #endif
     );
     if (!g_sdl_window) Fatal("SDL_CreateWindow: %s", SDL_GetError());
+#if !M2_MOBILE
+    // Desktop bench: window_size = WxH (points) gives the window any aspect ratio, e.g. 1519x700 for a phone's 2.17:1.
+    if (std::string ws = native::Setting("window_size", ""); !ws.empty()) {
+        int w = 0, h = 0;
+        if (sscanf(ws.c_str(), "%dx%d", &w, &h) == 2 && w > 0 && h > 0) {
+            SDL_SetWindowSize(g_sdl_window, w, h);
+            SDL_SetWindowPosition(g_sdl_window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+        }
+    }
+#endif
 #ifdef __APPLE__
     // Apple: SDL loaded MoltenVK for the Vulkan window (iOS: linked into the app); DXVK takes the same entry point
     // instead of looking for a Vulkan loader of its own (dxvk-apple.patch, vulkan_loader.cpp).
@@ -551,6 +561,7 @@ int main(int argc, char** argv) {
     // GOG's build still drives Steam interfaces through common.dll; their thiscall methods pop an unknown number of
     // argument dwords, which a generic stub cannot do. Steam integration is switched off (the flag the game itself checks).
     W8(0x01a95fecu, 0);
+    InstallWideView();  // wide_view: cutscenes without the game's 16:9 bars (m2_script.cpp)
     g_engine_lo = g_engine.base;
     g_engine_hi = g_engine.base + g_engine.size;
     SetupStaticTls(main_thread);  // the main thread was attached before the exe (and its TLS template) existed

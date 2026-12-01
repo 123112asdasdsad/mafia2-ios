@@ -119,7 +119,7 @@ final class LauncherController: UIViewController {
         resHint.numberOfLines = 0
         stack.addArrangedSubview(resHint)
         resolutionChanged()
-        segment("Экран", key: "screenFill", ["16:9 с полями", "Растянуть на весь экран"], def: 0)
+        segment("Экран", key: "screenMode", ["Широкий кадр", "16:9 с полями", "Растянуть 16:9"], def: 0)
         segment("Кадры в секунду", key: "fpsChoice", ["30", "60", "Без лимита"], def: 1)
         toggle("Ровный темп (60 / 40 / 30 по нагрузке и нагреву)", key: "fpsStable", def: true)
         toggle("Снижать кадры при нагреве телефона", key: "thermalCap", def: true)
@@ -216,7 +216,11 @@ final class LauncherController: UIViewController {
         let heights = ["540", "720", "1080"]
         setenv("MAFIA2RE_RENDER_HEIGHT", heights[min(2, max(0, d.object(forKey: "resolution") as? Int ?? 0))], 1)
         // the 16:9 frame stretched over the whole screen (user32.cpp PresentRect) instead of bars at the sides
-        setenv("MAFIA2RE_SCREEN_FILL", (d.object(forKey: "screenFill") as? Int ?? 0) == 1 ? "1" : "0", 1)
+        // 0: the whole screen with a wider field of view (wide_view: the game is Hor+ past 16:9, user32.cpp /
+        // m2_script.cpp InstallWideView), 1: 16:9 with bars, 2: 16:9 stretched (screen_fill)
+        let screen = min(2, max(0, d.object(forKey: "screenMode") as? Int ?? 0))
+        setenv("MAFIA2RE_WIDE_VIEW", screen == 0 ? "1" : "0", 1)
+        setenv("MAFIA2RE_SCREEN_FILL", screen == 2 ? "1" : "0", 1)
         let limits = ["30", "60", "0"]
         setenv("MAFIA2RE_FPS_LIMIT", limits[min(2, max(0, d.object(forKey: "fpsChoice") as? Int ?? 1))], 1)
         setenv("MAFIA2RE_FPS_STABLE", (d.object(forKey: "fpsStable") as? Bool ?? true) ? "1" : "0", 1)
