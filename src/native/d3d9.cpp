@@ -902,6 +902,7 @@ void x_Direct3DCreate9(Ctx* c) {
 }  // namespace
 
 // ---------------- manual methods ----------------
+DWORD SamplerTweak(uint32_t type, uint32_t value);
 #define M(iface, method) void Manual_##iface##_##method(Ctx* c)
 
 M(IDirect3D9, GetAdapterMonitor) { Return(c, 1, 2); }
@@ -1229,8 +1230,78 @@ static void SyncAfterOp(IDirect3DDevice9* d, const char* what, Ctx* c) {
     DrawSyncCheck(d, -1);
 }
 
+// Diagnosis (MAFIA2RE_NULL_TEX=<stage>): that sampler stage gets no texture (the shader reads (0,0,0,1)).
+IDirect3DBaseTexture9* TexOverride(uint32_t stage, IDirect3DBaseTexture9* t) {
+    static const int null_stage = getenv("MAFIA2RE_NULL_TEX") ? atoi(getenv("MAFIA2RE_NULL_TEX")) : -1;
+    return int(stage) == null_stage ? nullptr : t;
+}
+// Diagnosis (MAFIA2RE_PSC_LOG): the pixel shader constants of the ambient term (c5, c9, c17, c23, c24, c27, c96),
+// as last set, every 5 s.
+const float* PsConstNote(uint32_t start, const float* v, uint32_t count) {
+    static const bool sanitize = getenv("MAFIA2RE_PSC_SANITIZE") != nullptr;
+    if (sanitize && v && count <= 256) {  // diagnosis: NaN and infinity in the constants become 0
+        static thread_local float clean[256 * 4];
+        bool any = false;
+        for (uint32_t i = 0; i < count * 4; ++i) {
+            clean[i] = std::isfinite(v[i]) ? v[i] : 0.0f;
+            any |= !std::isfinite(v[i]);
+        }
+        if (any) v = clean;
+    }
+    static const bool on = getenv("MAFIA2RE_PSC_LOG") != nullptr;
+    if (!on || !v) return v;
+    static float regs[256][4];
+    for (uint32_t i = 0; i < count && start + i < 256; ++i) memcpy(regs[start + i], v + 4 * i, 16);
+    static auto last = std::chrono::steady_clock::now();
+    auto now = std::chrono::steady_clock::now();
+    if (now - last < std::chrono::seconds(5)) return v;
+    last = now;
+    std::string out;
+    for (int r : {5, 9, 17, 23, 24, 25, 27, 96}) {
+        char b[96];
+        snprintf(b, sizeof b, " c%d=(%.3g %.3g %.3g %.3g)", r, regs[r][0], regs[r][1], regs[r][2], regs[r][3]);
+        out += b;
+    }
+    Log("psc:%s", out.c_str());
+    return v;
+}
+// Diagnosis (MAFIA2RE_PS_REPLACE=<fnv hash>:<file>): that pixel shader is created from the bytecode in the file.
+const DWORD* PsReplace(const DWORD* code) {
+    static const char* spec = getenv("MAFIA2RE_PS_REPLACE");
+    if (!spec || !code) return code;
+    static uint32_t want = 0;
+    static std::vector<DWORD> repl;
+    if (repl.empty()) {
+        char path[512] = {0};
+        if (sscanf(spec, "%x:%511s", &want, path) == 2) {
+            if (FILE* f = fopen(path, "rb")) {
+                DWORD w;
+                while (fread(&w, 4, 1, f) == 1) repl.push_back(w);
+                fclose(f);
+            }
+        }
+        Log("ps_replace: %08x <- %s (%zu dwords)", want, path, repl.size());
+        if (repl.empty()) repl.push_back(0);
+    }
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < 65536; ++i) {
+        h = (h ^ code[i]) * 16777619u;
+        if (code[i] == 0x0000ffff) break;
+    }
+    if (h != want || repl.size() < 2) return code;
+    Log("ps_replace: replaced %08x", h);
+    return repl.data();
+}
+// Diagnosis (MAFIA2RE_NO_SRGB): sRGB texture reads off too.
+DWORD SamplerTweak(uint32_t type, uint32_t value) {
+    static const bool no_srgb = getenv("MAFIA2RE_NO_SRGB") != nullptr;
+    if (no_srgb && type == D3DSAMP_SRGBTEXTURE) return 0;
+    return value;
+}
 // Diagnosis (MAFIA2RE_BIAS_MUL / MAFIA2RE_SLOPE_MUL): the game's depth bias and slope-scaled bias, multiplied.
 DWORD BiasTweak(uint32_t state, uint32_t value) {
+    static const bool no_srgb = getenv("MAFIA2RE_NO_SRGB") != nullptr;  // diagnosis: sRGB writes off
+    if (no_srgb && state == D3DRS_SRGBWRITEENABLE) return 0;
     static const char* bm = getenv("MAFIA2RE_BIAS_MUL");
     static const char* sm = getenv("MAFIA2RE_SLOPE_MUL");
     const char* m = state == D3DRS_DEPTHBIAS ? bm : state == D3DRS_SLOPESCALEDEPTHBIAS ? sm : nullptr;
@@ -1240,6 +1311,63 @@ DWORD BiasTweak(uint32_t state, uint32_t value) {
     f *= float(atof(m));
     memcpy(&value, &f, 4);
     return value;
+}
+// Diagnosis (MAFIA2RE_PICK=x,y): for one frame after a file pick_now appears in the working directory, the pixel
+// (x, y) of every render target of the back buffer's size is read back after each draw; each change is logged with
+// the pixel shader that made it. Finds the shader of an object on screen.
+static bool g_pick_frame = false;
+static uint64_t g_pick_last = ~0ull;
+static IDirect3DSurface9* g_pick_rt = nullptr;
+extern std::map<uint32_t, uint32_t> g_shader_hash;
+extern uint32_t g_cur_ps, g_cur_vs;
+static void PickFrameStart() {
+    static const char* spec = getenv("MAFIA2RE_PICK");
+    if (!spec) return;
+    if (g_pick_frame) { g_pick_frame = false; Log("pick: frame done"); }
+    if (access("pick_now", F_OK) == 0) { unlink("pick_now"); g_pick_frame = true; g_pick_last = ~0ull; g_pick_rt = nullptr; Log("pick: frame start"); }
+}
+static void PickAfterDraw(IDirect3DDevice9* d) {
+    if (!g_pick_frame) return;
+    static std::vector<std::pair<int, int>> pts;
+    if (pts.empty()) {
+        const char* p = getenv("MAFIA2RE_PICK");
+        int x, y, n;
+        while (p && sscanf(p, "%d,%d%n", &x, &y, &n) == 2) { pts.push_back({x, y}); p += n; if (*p == ';') ++p; else break; }
+    }
+    static std::vector<uint64_t> last;
+    if (last.size() != pts.size()) last.assign(pts.size(), ~0ull);
+    if (g_pick_last == ~0ull) { std::fill(last.begin(), last.end(), ~0ull); g_pick_last = 0; }
+    IDirect3DSurface9* rt = nullptr;
+    if (FAILED(d->GetRenderTarget(0, &rt)) || !rt) return;
+    D3DSURFACE_DESC sd;
+    rt->GetDesc(&sd);
+    const bool readable = sd.MultiSampleType == D3DMULTISAMPLE_NONE && sd.Width >= 900 &&
+        (sd.Format == D3DFMT_A8R8G8B8 || sd.Format == D3DFMT_X8R8G8B8 || sd.Format == D3DFMT_R32F ||
+         sd.Format == D3DFMT_A16B16G16R16F || sd.Format == D3DFMT_A2R10G10B10 || sd.Format == D3DFMT_G16R16F);
+    if (!readable) { rt->Release(); return; }
+    IDirect3DSurface9* sys = nullptr;
+    if (FAILED(d->CreateOffscreenPlainSurface(sd.Width, sd.Height, sd.Format, D3DPOOL_SYSTEMMEM, &sys, nullptr))) { rt->Release(); return; }
+    if (SUCCEEDED(d->GetRenderTargetData(rt, sys))) {
+        D3DLOCKED_RECT lr;
+        if (SUCCEEDED(sys->LockRect(&lr, nullptr, D3DLOCK_READONLY))) {
+            const uint32_t bpp = sd.Format == D3DFMT_A16B16G16R16F ? 8 : 4;
+            for (size_t i = 0; i < pts.size(); ++i) {
+                if (pts[i].first >= int(sd.Width) || pts[i].second >= int(sd.Height)) continue;
+                uint64_t v = 0;
+                memcpy(&v, static_cast<uint8_t*>(lr.pBits) + pts[i].second * lr.Pitch + pts[i].first * bpp, bpp);
+                v |= uint64_t(reinterpret_cast<uintptr_t>(rt) & 0xffff) << 48;  // a change of target counts too
+                if (v != last[i]) {
+                    Log("pick: p%zu (%d,%d) draw %d rt %p fmt %u: %08llx  ps %08x vs %08x", i, pts[i].first, pts[i].second,
+                        g_draw_index.load(), static_cast<void*>(rt), uint32_t(sd.Format), (unsigned long long)(v & 0xffffffffffffull),
+                        g_shader_hash.count(g_cur_ps) ? g_shader_hash[g_cur_ps] : 0, g_shader_hash.count(g_cur_vs) ? g_shader_hash[g_cur_vs] : 0);
+                    last[i] = v;
+                }
+            }
+            sys->UnlockRect();
+        }
+    }
+    sys->Release();
+    rt->Release();
 }
 // Diagnosis (MAFIA2RE_BIAS_LOG): each distinct depth bias the game draws with, and the depth buffer it goes to.
 static void BiasLog(IDirect3DDevice9* d) {
@@ -1263,6 +1391,7 @@ static void BiasLog(IDirect3DDevice9* d) {
 
 void DebugAfterDraw(void* dev) {
     BiasLog(static_cast<IDirect3DDevice9*>(dev));
+    PickAfterDraw(static_cast<IDirect3DDevice9*>(dev));
     int n = g_draw_index.fetch_add(1);
     DrawSyncCheck(static_cast<IDirect3DDevice9*>(dev), n);
     if (n == g_shot_after_draw.load()) {
@@ -1276,6 +1405,7 @@ void DebugDrawShot(int n) {
 }
 void MaybeScreenshot(IDirect3DDevice9* dev) {
     g_draw_index = 0;
+    PickFrameStart();
     static const std::string spec_setting = Setting("shot", "");  // mafia2re.ini `shot = ...` works on Android
     static const char* spec = spec_setting.empty() ? nullptr : spec_setting.c_str();
     static uint32_t frame = 0;
@@ -1789,6 +1919,7 @@ M(IDirect3DDevice9, SetSamplerState) {
         DWORD cap = g_ab == 1 ? 2 : max_aniso;
         if (v > cap) v = cap;
     }
+    v = SamplerTweak(type, v);
     Return(c, uint32_t(Host<IDirect3DDevice9>(Arg(c, 0))->SetSamplerState(Arg(c, 1), D3DSAMPLERSTATETYPE(type), v)), 4);
 }
 // The engine's worker threads poll this before every buffer lock; DXVK answers D3D_OK for a windowed device but
