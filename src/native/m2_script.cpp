@@ -286,6 +286,28 @@ static void ReadHudActions() {
     }
 }
 
+// A shop's menu (the bottom bar with the item, its price and EXIT / LOOK / BUY): C_ShopMenuManager, the object at
+// [0x1ab5a2c] (vtable 0x18f54a0) that the Lua bindings game.shop:OpenShopMenu (0xacaec0) and CloseOpenedMenu
+// (0xacafe0) call. Its state at +0x18 is 1 with no menu, 2 while OpenMenu (0x4ae200) builds one and 3 while it is on
+// screen (+0x24 the menu); the game's own close (0x4b3350) tests for 2 or 3 the same way. The game is neither paused
+// nor are the player's controls reported locked there. On the PC the menu is left with Backspace; Escape opens the
+// pause menu over it.
+namespace {
+std::atomic<int> g_menu_bits{0};  // 16384 a shop menu is open
+}
+static void ReadShopMenu() {
+    const uint32_t mgr = R32(0x1ab5a2cu);
+    uint32_t state = 0;
+    if (GuestPtrOk(mgr) && R32(mgr) == 0x18f54a0u) state = R32(mgr + 0x18);
+    const int bits = state == 2 || state == 3 ? 16384 : 0;
+    g_menu_bits.store(bits, std::memory_order_relaxed);
+    static uint32_t s_state = 0;
+    if (state != s_state) {
+        if ((bits != 0) != (s_state == 2 || s_state == 3)) Log("shop menu: %s (manager state %u), state bit %d", bits ? "open" : "closed", state, bits);
+        s_state = state;
+    }
+}
+
 // Setting radar_corner: 0 the game's place (bottom right), 1 top left; radar_offset_x / radar_offset_y shift it from
 // that corner (thousandths of the screen's width / height, to the right / down). The radar's widgets hang off one root widget
 // (radar + 0xa0): position at +0x10 (screen fractions; the game sets it once from its layout's bottom-right anchor,
@@ -327,6 +349,7 @@ extern "C" void Hook_GameTick(Ctx* c) {
     g_next_check = frame + 4;  // the touch controls follow the game within a few frames
     ApplyCityDensity();
     ReadHudActions();
+    ReadShopMenu();
     t_inside = true;
     ApplyRadarCorner(c);
     t_inside = false;
@@ -398,6 +421,7 @@ int GameStateBits() {  // as nativeGameState: 1 player, 2 vehicle, 4 movie, 8 kn
     const uint64_t f = g_frames.load(std::memory_order_relaxed), sf = g_state_frame.load(std::memory_order_relaxed);
     if ((st & 1) && sf && f > sf + 30) st |= 32;
     if ((st & 1) && !(st & (2 | 32 | 64))) st |= g_hud_bits.load(std::memory_order_relaxed);  // on foot, playing
+    if (st & 1) st |= g_menu_bits.load(std::memory_order_relaxed);  // 16384: a shop menu is open (also under the pause menu)
     return st | (g_movies_open.load(std::memory_order_relaxed) > 0 ? 4 : 0) |
            (g_menu_videos_open.load(std::memory_order_relaxed) > 0 ? 16 : 0);
 }

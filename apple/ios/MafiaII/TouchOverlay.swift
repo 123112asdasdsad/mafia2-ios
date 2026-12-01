@@ -18,7 +18,7 @@ final class TouchOverlay: UIView {
     // SDL scancodes (SDL_scancode.h)
     enum SC {
         static let a = 4, c = 6, d = 7, e = 8, f = 9, l = 15, m = 16, q = 20, r = 21, s = 22, w = 26, one = 30
-        static let enter = 40, escape = 41, space = 44, period = 55
+        static let enter = 40, escape = 41, backspace = 42, space = 44, period = 55
         static let right = 79, left = 80, down = 81, up = 82
         static let kp2 = 90, kp4 = 92, kp6 = 94, kp8 = 96
         static let lctrl = 224, lshift = 225
@@ -33,6 +33,7 @@ final class TouchOverlay: UIView {
         static let fight = Ctx(rawValue: 128)     // on foot with no weapon in hand: fists
         static let scene = Ctx(rawValue: 256)     // with .menu: the game holds the controls (scripted scene, shop)
         static let edit = Ctx(rawValue: 512)      // the layout editor's own buttons
+        static let shop = Ctx(rawValue: 32768)    // with .menu: a shop's menu (left with Backspace, not Esc)
         static let carKeys = Ctx(rawValue: 16384) // in a car with "buttons" steering: pedals and left/right
     }
 
@@ -124,6 +125,8 @@ final class TouchOverlay: UIView {
         Button("chevron.right", "Вправо", .key(SC.right), right: false, 168, bottom: true, 120, 27, .menu),
         Button("checkmark", "OK", .key(SC.enter), right: true, 70, bottom: true, 80, 32, .menu),
         Button("arrow.uturn.backward", "Назад", .key(SC.escape), right: true, 150, bottom: true, 54, 23, .menu),
+        // a shop's menu: the game leaves it with Backspace (Esc would open the pause menu over it)
+        Button("arrow.uturn.backward", "Выйти", .key(SC.backspace), right: true, 150, bottom: true, 54, 23, .shop),
         Button("play.fill", "В игру", .toGame, right: true, 70, bottom: false, 40, 22, [.menu, .inMission]),
         // the game holds the controls (scripted scene, shop menu): the menu set plus a skip
         Button("forward.end.fill", "Пропустить", .sceneSkip, right: true, 74, bottom: true, 64, 34, .scene),
@@ -148,7 +151,7 @@ final class TouchOverlay: UIView {
     // situation (m2_game_state)
     private var gameMode = false, inCar = false, manualCar = false, stateKnown = false, lastPlayer = false
     private var lastPaused = false
-    private var locked = false, unarmed = false, fighting = false
+    private var locked = false, unarmed = false, fighting = false, shopMenu = false
     // what the game's own HUD offers right now (m2_script.cpp ReadHudActions): use/open, enter a car, climb
     private var canAct = false, canEnter = false, canClimb = false
     private var contextual: Bool { defaults.object(forKey: "contextActions") as? Bool ?? true }
@@ -330,6 +333,7 @@ final class TouchOverlay: UIView {
         if editing { return Self.editSets[editSet].0 }
         if movie { return .movie }
         if !gameMode { return lastPlayer ? [.menu, .inMission] : .menu }
+        if shopMenu { return [.menu, .shop] }  // a shop's menu: arrows, OK, leave
         if locked { return .scene }  // the game holds the controls (scripted scene): skip only
         if inCar { return .car }
         return fighting ? .fight : .foot
@@ -341,7 +345,7 @@ final class TouchOverlay: UIView {
         if editing {
             if b.ctx.contains(.edit) { return true }
             if b.ctx.contains(.more) { return onFoot(c) }
-            if b.ctx.contains(.weap) || b.ctx.contains(.inMission) || b.ctx.contains(.scene) || b.ctx.contains(.movie) { return false }
+            if b.ctx.contains(.weap) || b.ctx.contains(.inMission) || b.ctx.contains(.scene) || b.ctx.contains(.movie) || b.ctx.contains(.shop) { return false }
             if case .editStart = b.action { return false }
             if b.ctx.contains(.carKeys) { return c == .car && carButtons }
             return !b.ctx.intersection(c).isEmpty
@@ -350,6 +354,9 @@ final class TouchOverlay: UIView {
         if c.contains(.movie) { return b.ctx.contains(.movie) }
         if b.ctx.contains(.inMission) { return c.contains(.inMission) }
         if b.ctx.contains(.scene) { return c.contains(.scene) }
+        if b.ctx.contains(.shop) { return c.contains(.shop) }
+        if c.contains(.shop), case .key(let k) = b.action, k == SC.escape { return false }
+        if case .editStart = b.action, c.contains(.shop) { return false }
         if b.ctx.contains(.carKeys) { return c == .car && carButtons }
         if b.ctx.contains(.more) { return onFoot(c) && moreOpen }
         if b.ctx.contains(.weap) { return onFoot(c) && moreOpen && weaponOpen }
@@ -360,7 +367,7 @@ final class TouchOverlay: UIView {
             if b.caption == "Сесть" && !canEnter { return false }
         }
         if case .editStart = b.action { return c.contains(.menu) && !c.contains(.scene) }
-        return !b.ctx.intersection(c.subtracting([.inMission, .scene])).isEmpty
+        return !b.ctx.intersection(c.subtracting([.inMission, .scene, .shop])).isEmpty
     }
 
     private func applyVisibility(force: Bool = false) {
@@ -396,6 +403,7 @@ final class TouchOverlay: UIView {
         locked = player && s & 64 != 0
         unarmed = s & 256 != 0
         fighting = s & 512 != 0
+        shopMenu = player && s & 16384 != 0
         let act = s & (1024 | 4096) != 0, enter = s & 2048 != 0, climb = s & 8192 != 0
         if enter && !defaults.bool(forKey: "seenEnterCar") { defaults.set(true, forKey: "seenEnterCar") }
         if act != canAct || enter != canEnter || climb != canClimb {
