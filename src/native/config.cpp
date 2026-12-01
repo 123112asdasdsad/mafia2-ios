@@ -1,3 +1,6 @@
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
 // Port settings: mafia2re.ini in the working directory (on Android: the app's external files directory, next to
 // game/), one `key = value` per line, `#` or `;` starts a comment. An environment variable MAFIA2RE_<KEY> (upper
 // case) overrides the file.
@@ -19,6 +22,10 @@ std::map<std::string, std::string> Load() {
     // The first setting can be read before main() changes to this folder.
     const char* base = getenv("MAFIA2RE_DATA_DIR");  // from GameActivity; SDL's JNI is not ready this early
     FILE* f = fopen((std::string(base ? base : ".") + "/mafia2re.ini").c_str(), "r");
+#elif defined(__APPLE__) && TARGET_OS_IPHONE
+    // iOS: the first setting is read before main() changes to Documents, and the file was never found.
+    const char* home = getenv("HOME");
+    FILE* f = fopen((std::string(home ? home : ".") + "/Documents/mafia2re.ini").c_str(), "r");
 #else
     FILE* f = fopen("mafia2re.ini", "r");
 #endif

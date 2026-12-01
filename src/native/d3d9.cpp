@@ -1813,7 +1813,7 @@ bool QueryIssued(IDirect3DQuery9* q, uint32_t flags) {
 M(IDirect3DQuery9, GetData) {
     // Not timed: up to ~120k calls a second in busy scenes, and two clock reads each showed up in the profile.
     static thread_local uint32_t misses = 0;
-#ifdef __ANDROID__
+#if M2_MOBILE  // Android and iOS: tiled GPUs, where every extra render pass and query costs
     static const bool nowait = SettingInt("query_nowait", 1) != 0;
 #else
     static const bool nowait = SettingInt("query_nowait", 0) != 0;
@@ -1839,7 +1839,7 @@ M(IDirect3DQuery9, GetData) {
     // coronas through walls.
     // On by default on Android: the engine polls each query about once a frame and moves on when it is not ready (no
     // spinning), so "not ready" costs nothing and the coronas stay behind walls.
-#ifdef __ANDROID__
+#if M2_MOBILE  // Android and iOS: tiled GPUs, where every extra render pass and query costs
     static const bool occ_honest_setting = SettingInt("query_occlusion_honest", 1) != 0;
 #else
     static const bool occ_honest_setting = SettingInt("query_occlusion_honest", 0) != 0;
@@ -2003,18 +2003,18 @@ M(IDirect3DDevice9, Present) {
                 const double fps = win_frames / secs;
                 if (fps < limit * 0.9 && limit > 30) {
                     const int down = fps >= 39 ? 40 : 30;
-                    if (stable && spare_secs == 0) retry_after = now + std::chrono::seconds(60);
+                    if (stable && spare_secs == 0) retry_after = now + std::chrono::seconds(20);
                     Log("fps: %.0f of %d held, pacing at %d", fps, limit, down);
                     stable = down;
                     spare_secs = 0;
                 } else if (stable && win_slept > win_frames * 9 / 10) {
                     spare_secs += 3;
-                    if (spare_secs >= 9 && now >= retry_after) {
+                    if (spare_secs >= 6 && now >= retry_after) {
                         const int up = stable < 40 ? 40 : 60;
                         Log("fps: time to spare at %d, trying %d", stable, up);
                         stable = up >= 60 ? 0 : up;
                         spare_secs = 0;
-                        retry_after = now + std::chrono::seconds(60);
+                        retry_after = now + std::chrono::seconds(20);
                     }
                 } else {
                     spare_secs = 0;
@@ -2688,7 +2688,7 @@ bool g_rt_is_env = false;    // colour target 0 is a face of a cube texture
 bool g_rt_env_skip = false;  // ... and that face is not drawn this frame
 std::unordered_map<void*, uint32_t> g_env_binds;  // cube texture -> faces bound this frame (render thread only)
 int EnvFacesPerFrame() {
-#ifdef __ANDROID__
+#if M2_MOBILE  // Android and iOS: tiled GPUs, where every extra render pass and query costs
     static const int n = SettingInt("env_faces_per_frame", 1);
 #else
     static const int n = SettingInt("env_faces_per_frame", 6);
@@ -2715,7 +2715,7 @@ void RtClassify() {
 // The same 32x32 target is also the dummy colour buffer of the shadow map passes (depth 512x512 / 1024x1024 D16):
 // those must be drawn, or the shadow maps stay cleared and light shines through walls.
 bool SkipOcclusionPass() {
-#ifdef __ANDROID__
+#if M2_MOBILE  // Android and iOS: tiled GPUs, where every extra render pass and query costs
     static const bool on = SettingInt("skip_occlusion_pass", 1) != 0;
 #else
     static const bool on = SettingInt("skip_occlusion_pass", 0) != 0;
@@ -2724,7 +2724,7 @@ bool SkipOcclusionPass() {
 }
 void PsChanged(uint32_t handle) {
     g_cur_ps = handle;
-#ifdef __ANDROID__
+#if M2_MOBILE  // Android and iOS: tiled GPUs, where every extra render pass and query costs
     static const bool on = SettingInt("skip_depth_ps", 1) != 0;
 #else
     static const bool on = SettingInt("skip_depth_ps", 0) != 0;
