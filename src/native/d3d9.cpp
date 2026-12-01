@@ -1647,6 +1647,7 @@ void MaybeScreenshot(IDirect3DDevice9* dev) {
 // GameSurface.surfaceDestroyed waits for a present in flight and holds presents back until the surface is back,
 // as presenting or recreating the swap chain on a destroyed window crashes in the Vulkan loader. A skipped present
 // just drops the frame.
+std::atomic<int> g_fps_cap{0};  // frames per second the shell allows while the phone is hot (0: no cap)
 std::mutex g_present_mutex;
 bool g_surface_gone = false;  // under g_present_mutex
 
@@ -1969,12 +1970,58 @@ M(IDirect3DDevice9, Present) {
     // fps_limit (mafia2re.ini, the settings panel's presets): frames are paced to at most that rate, which keeps a
     // phone cooler (and its clocks up longer) when the game would otherwise run unevenly above it.
     {
-        static const int limit = SettingInt("fps_limit", 0);
+        static const int user_limit = SettingInt("fps_limit", 0);
+        // A frame rate the phone can hold beats one it reaches now and then: with fps_stable (default on phones)
+        // the pace steps down 60 -> 40 -> 30 when the game stays under it for 3 s (40 and 30 divide the 120 Hz
+        // display evenly), and back up when nearly every frame has had time to spare for 10 s; a step up that
+        // fails is not tried again for a minute. g_fps_cap: the shell's cap while the phone is hot.
+#if M2_MOBILE
+        static const bool stable_on = SettingInt("fps_stable", 1) != 0;
+#else
+        static const bool stable_on = SettingInt("fps_stable", 0) != 0;
+#endif
+        static int stable = 0;  // 0: no step taken
+        int limit = user_limit;
+        const int cap = g_fps_cap.load(std::memory_order_relaxed);
+        if (cap > 0 && (limit <= 0 || cap < limit)) limit = cap;
+        if (stable > 0 && (limit <= 0 || stable < limit)) limit = stable;
         static auto next = std::chrono::steady_clock::now();
+        static auto win = next, retry_after = next;
+        static int win_frames = 0, win_slept = 0, spare_secs = 0;
+        bool slept = false;
         if (limit > 0) {
             auto now = std::chrono::steady_clock::now();
-            if (now < next) { NsTimer pace(t_present_ns); std::this_thread::sleep_until(next); }
+            if (now < next) { NsTimer pace(t_present_ns); std::this_thread::sleep_until(next); slept = true; }
             next = std::max(now, next) + std::chrono::microseconds(1000000 / limit);
+        }
+        if (stable_on && limit > 0) {
+            ++win_frames;
+            win_slept += slept;
+            const auto now = std::chrono::steady_clock::now();
+            const double secs = std::chrono::duration<double>(now - win).count();
+            if (secs >= 3.0) {
+                const double fps = win_frames / secs;
+                if (fps < limit * 0.9 && limit > 30) {
+                    const int down = fps >= 39 ? 40 : 30;
+                    if (stable && spare_secs == 0) retry_after = now + std::chrono::seconds(60);
+                    Log("fps: %.0f of %d held, pacing at %d", fps, limit, down);
+                    stable = down;
+                    spare_secs = 0;
+                } else if (stable && win_slept > win_frames * 9 / 10) {
+                    spare_secs += 3;
+                    if (spare_secs >= 9 && now >= retry_after) {
+                        const int up = stable < 40 ? 40 : 60;
+                        Log("fps: time to spare at %d, trying %d", stable, up);
+                        stable = up >= 60 ? 0 : up;
+                        spare_secs = 0;
+                        retry_after = now + std::chrono::seconds(60);
+                    }
+                } else {
+                    spare_secs = 0;
+                }
+                win = now;
+                win_frames = win_slept = 0;
+            }
         }
     }
     // FPS over the last second, for the on-screen counter (TouchControls.nativeFps).

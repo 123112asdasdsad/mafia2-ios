@@ -28,3 +28,5 @@ void m2_cursor_unknown(void);
 void m2_touch_cursor(float x, float y);
 // the mouse wheel: the game's next (+1) / previous (-1) weapon
 void m2_wheel(int steps);
+// a frame-rate cap while the phone is hot (0: none)
+void m2_fps_cap(int fps);

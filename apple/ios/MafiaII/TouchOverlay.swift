@@ -33,6 +33,7 @@ final class TouchOverlay: UIView {
         static let fight = Ctx(rawValue: 128)     // on foot with no weapon in hand: fists
         static let scene = Ctx(rawValue: 256)     // with .menu: the game holds the controls (scripted scene, shop)
         static let edit = Ctx(rawValue: 512)      // the layout editor's own buttons
+        static let carKeys = Ctx(rawValue: 16384) // in a car with "buttons" steering: pedals and left/right
     }
 
     enum Action {
@@ -73,9 +74,8 @@ final class TouchOverlay: UIView {
         Button("map.fill", "Карта", .key(SC.m), right: true, 136, bottom: false, 34, 18, [.foot, .fight, .car]),
         Button("arrow.triangle.swap", "Оружие", .wheel(-1), right: true, 180, bottom: false, 34, 18, [.foot, .fight, .car]),
         Button("ellipsis", "Ещё", .moreRow, right: true, 224, bottom: false, 34, 18, [.foot, .fight]),
-        Button("forward.end.fill", "Пропуск", .key(SC.enter), right: true, 268, bottom: false, 34, 18, [.foot, .fight]),
         // menu controls by hand: shops, wardrobe, garage and other screens the game shows without pausing
-        Button("list.bullet", "Меню", .toMenu, right: true, 312, bottom: false, 34, 18, [.foot, .fight]),
+        Button("list.bullet", "Меню", .toMenu, right: true, 268, bottom: false, 34, 18, [.foot, .fight]),
         Button("list.bullet", "Меню", .toMenu, right: true, 356, bottom: false, 34, 18, .car),
         // the "more" row
         Button("flame.fill", "Граната", .key(SC.one), right: true, 224, bottom: false, 92, 18, .more),
@@ -85,10 +85,10 @@ final class TouchOverlay: UIView {
         Button("arrow.uturn.left", "Пред.", .wheel(1), right: true, 268, bottom: false, 92, 18, .more),
         Button("square.grid.2x2.fill", "Группы", .weaponRow, right: true, 312, bottom: false, 92, 18, .more),
         // on foot
-        Button("burst.fill", "Огонь", .mouse(Mouse.left), right: true, 66, bottom: true, 66, 34, .foot),
+        Button("burst.fill", "Огонь / удар", .mouse(Mouse.left), right: true, 66, bottom: true, 66, 34, .foot),
         Button("scope", "Прицел", .mouse(Mouse.right), right: true, 164, bottom: true, 60, 24, .foot),
         Button("hand.raised.fill", "Действие", .key(SC.e), right: true, 136, bottom: true, 136, 23, [.foot, .fight]),
-        Button("arrow.up", "Прыжок", .key(SC.space), right: true, 62, bottom: true, 162, 23, .foot),
+        Button("arrow.up", "Прыжок / блок", .key(SC.space), right: true, 62, bottom: true, 162, 23, .foot),
         Button("car.fill", "Сесть", .key(SC.f), right: true, 240, bottom: true, 104, 20, [.foot, .fight]),
         Button("shield.lefthalf.filled", "Укрытие", .key(SC.lctrl), right: true, 182, bottom: true, 200, 20, .foot),
         Button("arrow.triangle.2.circlepath", "Перезарядка", .key(SC.r), right: true, 96, bottom: true, 236, 18, .foot),
@@ -103,12 +103,14 @@ final class TouchOverlay: UIView {
         Button("megaphone.fill", "Сигнал", .key(SC.e), right: true, 58, bottom: true, 166, 20, .car),
         Button("gauge.with.dots.needle.33percent", "Лимит", .key(SC.l), right: true, 312, bottom: false, 34, 18, .car),
         // pedals under the right thumb: gas in the corner, brake beside it
-        Button("chevron.up.2", "Газ", .key(SC.w), right: true, 66, bottom: true, 66, 34, .car),
-        Button("chevron.down.2", "Тормоз", .key(SC.s), right: true, 164, bottom: true, 60, 27, .car),
+        Button("chevron.up.2", "Газ", .key(SC.w), right: true, 66, bottom: true, 66, 34, .carKeys),
+        Button("chevron.down.2", "Тормоз", .key(SC.s), right: true, 164, bottom: true, 60, 27, .carKeys),
+        Button("arrowshape.left.fill", "Влево", .key(SC.a), right: false, 80, bottom: true, 90, 36, .carKeys),
+        Button("arrowshape.right.fill", "Вправо", .key(SC.d), right: false, 180, bottom: true, 90, 36, .carKeys),
         Button("burst.fill", "Стрелять", .mouse(Mouse.left), right: true, 150, bottom: true, 212, 19, .car),
         Button("video.fill", "Вид", .mouse(Mouse.middle), right: true, 224, bottom: false, 34, 18, .car),
         Button("radio.fill", "Радио", .key(SC.period), right: true, 268, bottom: false, 34, 18, .car),
-        Button("arrow.uturn.backward", "Назад", .key(SC.lshift), right: true, 250, bottom: true, 36, 18, .car),
+        Button("eye.fill", "Взгляд назад", .key(SC.lshift), right: true, 250, bottom: true, 36, 18, .car),
         // weapon row (the game's numpad weapon groups)
         Button("scope", "Винтовки", .key(SC.kp2), right: true, 224, bottom: false, 150, 20, .weap),
         Button("hand.raised.fill", "Кулаки", .key(SC.kp4), right: true, 180, bottom: false, 150, 20, .weap),
@@ -123,7 +125,8 @@ final class TouchOverlay: UIView {
         Button("arrow.uturn.backward", "Назад", .key(SC.escape), right: true, 150, bottom: true, 54, 23, .menu),
         Button("play.fill", "В игру", .toGame, right: true, 70, bottom: false, 40, 22, [.menu, .inMission]),
         // the game holds the controls (scripted scene, shop menu): the menu set plus a skip
-        Button("forward.end.fill", "Пропустить сцену", .sceneSkip, right: true, 150, bottom: false, 44, 24, .scene),
+        Button("forward.end.fill", "Пропустить", .sceneSkip, right: true, 74, bottom: true, 64, 34, .scene),
+        Button("list.bullet", "Меню", .toMenu, right: true, 70, bottom: false, 40, 18, .scene),
         // layout editor: entered from the menus
         Button("slider.horizontal.3", "Правка кнопок", .editStart, right: false, 60, bottom: false, 96, 22, .menu),
         Button("rectangle.stack.fill", "Набор", .editSet, right: false, 330, bottom: true, 44, 22, .edit),
@@ -144,7 +147,8 @@ final class TouchOverlay: UIView {
     // situation (m2_game_state)
     private var gameMode = false, inCar = false, manualCar = false, stateKnown = false, lastPlayer = false
     private var lastPaused = false
-    private var locked = false, unarmed = false
+    private var locked = false, unarmed = false, fighting = false
+    private var carButtons: Bool { defaults.integer(forKey: "carControl") == 1 }
     // layout editor
     private var editing = false, editSet = 0
     private var dragButton: Button?, dragTouch: UITouch?
@@ -313,9 +317,9 @@ final class TouchOverlay: UIView {
         if editing { return Self.editSets[editSet].0 }
         if movie { return .movie }
         if !gameMode { return lastPlayer ? [.menu, .inMission] : .menu }
-        if locked { return [.menu, .scene] }  // a scripted scene or a shop's menu: arrows, OK, back and skip
+        if locked { return .scene }  // the game holds the controls (scripted scene): skip only
         if inCar { return .car }
-        return unarmed ? .fight : .foot
+        return fighting ? .fight : .foot
     }
     private func onFoot(_ c: Ctx) -> Bool { c == .foot || c == .fight }
 
@@ -326,12 +330,14 @@ final class TouchOverlay: UIView {
             if b.ctx.contains(.more) { return onFoot(c) }
             if b.ctx.contains(.weap) || b.ctx.contains(.inMission) || b.ctx.contains(.scene) || b.ctx.contains(.movie) { return false }
             if case .editStart = b.action { return false }
+            if b.ctx.contains(.carKeys) { return c == .car && carButtons }
             return !b.ctx.intersection(c).isEmpty
         }
         if padConnected || b.ctx.contains(.edit) { return false }
         if c.contains(.movie) { return b.ctx.contains(.movie) }
         if b.ctx.contains(.inMission) { return c.contains(.inMission) }
         if b.ctx.contains(.scene) { return c.contains(.scene) }
+        if b.ctx.contains(.carKeys) { return c == .car && carButtons }
         if b.ctx.contains(.more) { return onFoot(c) && moreOpen }
         if b.ctx.contains(.weap) { return onFoot(c) && moreOpen && weaponOpen }
         if case .editStart = b.action { return c.contains(.menu) && !c.contains(.scene) }
@@ -347,7 +353,7 @@ final class TouchOverlay: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for b in buttons { b.layer.isHidden = !visible(b) }
-        let stickShown = !padConnected && (onFoot(c) || c == .car)
+        let stickShown = !padConnected && (onFoot(c) || (c == .car && !carButtons))
         stickBase.isHidden = !stickShown
         stickKnob.isHidden = !stickShown
         CATransaction.commit()
@@ -370,6 +376,13 @@ final class TouchOverlay: UIView {
         movie = s & 4 != 0
         locked = player && s & 64 != 0
         unarmed = s & 256 != 0
+        fighting = s & 512 != 0
+        // a hot phone lowers its clocks: hold a rate it can keep (d3d9.cpp paces to it)
+        switch ProcessInfo.processInfo.thermalState {
+        case .serious: m2_fps_cap(40)
+        case .critical: m2_fps_cap(30)
+        default: m2_fps_cap(0)
+        }
         // The game's clock stops in the pause menu, the map and its other screens (m2_script.cpp, bit 32): menu
         // controls while it stands, game controls again as soon as it runs.
         let paused = player && s & 32 != 0
@@ -379,7 +392,7 @@ final class TouchOverlay: UIView {
         }
         if let forced = ProcessInfo.processInfo.environment["M2_OVERLAY_CTX"] {  // test aid (simulator screenshots)
             gameMode = forced != "menu"; inCar = forced == "car"; movie = forced == "movie"
-            weaponOpen = false; moreOpen = false; unarmed = forced == "fight"; locked = forced == "scene"
+            weaponOpen = false; moreOpen = false; fighting = forced == "fight"; locked = forced == "scene"
             if forced == "menu" { lastPlayer = true }
         }
         if context != before { situationChanged() }
@@ -465,9 +478,9 @@ final class TouchOverlay: UIView {
             situationChanged()
         case .wheel(let n):
             m2_wheel(Int32(n))
-        case .sceneSkip:  // a scripted scene: Enter, then Space
-            tapKey(SC.enter)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.tapKey(SC.space) }
+        case .sceneSkip:  // a scripted scene: Esc asks "skip?", Enter confirms
+            tapKey(SC.escape)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.tapKey(SC.enter) }
         case .editStart:
             releaseAll()
             editing = true
@@ -593,7 +606,7 @@ final class TouchOverlay: UIView {
             let p = t.location(in: self)
             if let b = buttons.first(where: { visible($0) && $0.touch == nil && $0.hit(p) }) {
                 press(b, t)
-            } else if (onFoot(c) || c == .car) && stickTouch == nil && p.x < bounds.width * 0.42
+            } else if (onFoot(c) || (c == .car && !carButtons)) && stickTouch == nil && p.x < bounds.width * 0.42
                         && p.y > bounds.height * 0.3 {
                 stickTouch = t
                 stickCenter = p  // the stick appears under the thumb

@@ -32,6 +32,7 @@ extern bool g_surface_gone;
 extern SDL_Window* g_sdl_window;
 int GameStateBits();  // m2_script.cpp
 void SetAudioPaused(bool paused);  // dsound.cpp
+extern std::atomic<int> g_fps_cap;  // d3d9.cpp
 void TouchCursor(float x, float y);         // input.cpp
 void TouchMouseButton(int button, bool down);
 void TouchLook(int dx, int dy);
@@ -123,6 +124,9 @@ void m2_cursor_unknown(void) { native::CursorUnknown(); }
 void m2_cursor_by(float dx, float dy) { native::TouchCursorBy(dx, dy); }
 void m2_tap(float x, float y) { native::TouchTap(x, y); }
 void m2_wheel(int steps) { native::TouchWheel(steps); }
+void m2_fps_cap(int fps) {
+    if (native::g_fps_cap.exchange(fps) != fps) native::Log("fps: thermal cap %d", fps);
+}
 
 // (The earlier key path, kept for reference: an event SDL's key state does not see.)
 [[maybe_unused]] static void PushKeyEvent(int scancode, int down) {

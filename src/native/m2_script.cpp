@@ -101,8 +101,9 @@ int UpdateState(Ctx* c, uint32_t L, bool publish = true) {
     const size_t xpos = out.find("|x=");
     std::string extra = xpos == std::string::npos ? std::string() : out.substr(xpos + 3, (tpos == std::string::npos ? out.size() : tpos) - xpos - 3);
     {
-        char sel[32] = "", cover[16] = "", locked[16] = "";
-        sscanf(extra.c_str(), "%31[^,],%15[^,],%15[^,]", sel, cover, locked);
+        char sel[32] = "", cover[16] = "", locked[16] = "", style[64] = "";
+        sscanf(extra.c_str(), "%31[^,],%15[^,],%15[^,],%63s", sel, cover, locked, style);
+        if ((bits & 1) && (strstr(style, "FIGHT") || strstr(style, "MELEE") || strstr(style, "BOX"))) bits |= 512;  // a fist fight
         if (bits & 1) {
             if (!strcmp(locked, "true")) bits |= 64;
             if (!strcmp(cover, "true")) bits |= 128;

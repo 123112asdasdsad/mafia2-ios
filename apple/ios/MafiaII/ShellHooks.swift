@@ -115,8 +115,10 @@ final class LauncherController: UIViewController {
         segment("Разрешение", key: "resolution", ["540p", "720p", "1080p"], def: 0)
         segment("Экран", key: "screenFill", ["16:9 с полями", "Растянуть на весь экран"], def: 0)
         segment("Кадры в секунду", key: "fpsChoice", ["30", "60", "Без лимита"], def: 1)
+        toggle("Ровный темп (60 / 40 / 30 по нагрузке и нагреву)", key: "fpsStable", def: true)
         toggle("Счётчик кадров и статистика", key: "stats", def: true)
         header("Управление")
+        segment("В машине", key: "carControl", ["Джойстик", "Кнопки"], def: 0)
         toggle("Подписи под кнопками", key: "labels", def: true)
         slider("Чувствительность камеры", key: "camGain", min: 0.4, max: 2.5, def: 1.0)
         slider("Яркость кнопок", key: "opacity", min: 0.25, max: 1.0, def: 0.6)
@@ -199,6 +201,7 @@ final class LauncherController: UIViewController {
         setenv("MAFIA2RE_SCREEN_FILL", (d.object(forKey: "screenFill") as? Int ?? 0) == 1 ? "1" : "0", 1)
         let limits = ["30", "60", "0"]
         setenv("MAFIA2RE_FPS_LIMIT", limits[min(2, max(0, d.object(forKey: "fpsChoice") as? Int ?? 1))], 1)
+        setenv("MAFIA2RE_FPS_STABLE", (d.object(forKey: "fpsStable") as? Bool ?? true) ? "1" : "0", 1)
         setenv("MAFIA2RE_STATS", (d.object(forKey: "stats") as? Bool ?? true) ? "1" : "0", 1)
         return Int32(d.object(forKey: "gameLanguage") as? Int ?? 0)
     }
