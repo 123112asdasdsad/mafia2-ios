@@ -338,7 +338,9 @@ final class TouchOverlay: UIView {
         }
         var stats = [CChar](repeating: 0, count: 512)
         if m2_stats_text(&stats, Int32(stats.count)) > 0 {
-            let text = String(cString: stats)
+            // the phone's thermal state: a hot A18 lowers its clocks, which shows as falling fps
+            let thermal = ["normal", "warm", "HOT", "CRITICAL"][min(3, ProcessInfo.processInfo.thermalState.rawValue)]
+            let text = String(cString: stats) + "   thermal " + thermal
             if text != fpsLabel.text {
                 fpsLabel.text = text
                 placeLabel()

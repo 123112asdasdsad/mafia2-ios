@@ -156,8 +156,8 @@ uint32_t MainThread(uint32_t L) {
 static void ApplyCityDensity() {
 #if defined(__ANDROID__)
     const int detail = SettingInt("game_detail", 0);
-#elif M2_MOBILE  // iOS: medium (iPhone 16 Pro Max: the city at ~45 fps on the desktop's high, CPU-bound in draws)
-    const int detail = SettingInt("game_detail", 1);
+#elif M2_MOBILE  // iOS: low, as Android (iPhone 16 Pro Max driving in the city: 34-47 fps on medium, CPU-bound)
+    const int detail = SettingInt("game_detail", 0);
 #else
     const int detail = SettingInt("game_detail", -1);
 #endif

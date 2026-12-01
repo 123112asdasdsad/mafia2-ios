@@ -586,8 +586,8 @@ extern "C" void Native_10016340(Ctx* c) { NativeMemmove(c); }
 static void ForceVideoOption(Ctx* c, const char* key, const int (&by_detail)[3], const char* what) {
 #if defined(__ANDROID__)
     const int detail = native::SettingInt("game_detail", 0);
-#elif M2_MOBILE  // iOS: medium (iPhone 16 Pro Max: the city at ~45 fps on the desktop's high, CPU-bound in draws)
-    const int detail = native::SettingInt("game_detail", 1);
+#elif M2_MOBILE  // iOS: low, as Android (iPhone 16 Pro Max driving in the city: 34-47 fps on medium, CPU-bound)
+    const int detail = native::SettingInt("game_detail", 0);
 #else
     const int detail = native::SettingInt("game_detail", -1);
 #endif
@@ -623,8 +623,8 @@ extern "C" void Hook_RendererSetup(Ctx* c) {
 extern "C" void Hook_ClothSolve(Ctx* c) {
 #if defined(__ANDROID__)
     static const int detail = native::SettingInt("game_detail", 0);
-#elif M2_MOBILE  // iOS: medium (iPhone 16 Pro Max: the city at ~45 fps on the desktop's high, CPU-bound in draws)
-    static const int detail = native::SettingInt("game_detail", 1);
+#elif M2_MOBILE  // iOS: low, as Android (iPhone 16 Pro Max driving in the city: 34-47 fps on medium, CPU-bound)
+    static const int detail = native::SettingInt("game_detail", 0);
 #else
     static const int detail = native::SettingInt("game_detail", -1);
 #endif
