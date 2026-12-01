@@ -156,7 +156,7 @@ int MouseStep() {
 // Button changes wait, in order, until the cursor has been moved to where the finger is (TakeMouseMotion).
 std::mutex g_btn_mutex;
 std::deque<std::array<uint32_t, 3>> g_btn_queue;
-std::chrono::steady_clock::time_point g_last_press, g_last_motion;
+std::chrono::steady_clock::time_point g_last_press, g_last_motion, g_last_release;
 
 uint32_t ButtonBit(uint32_t msg) {
     return msg == kWmLButtonDown || msg == kWmLButtonUp ? 1u : msg == kWmRButtonDown || msg == kWmRButtonUp ? 2u
@@ -180,7 +180,11 @@ void FlushButtons() {
         if (release && std::chrono::steady_clock::now() - g_last_press < std::chrono::milliseconds(120)) break;
         // The game finds what is under the cursor a frame after it moves: a press has to come after that.
         if (!release && std::chrono::steady_clock::now() - g_last_motion < std::chrono::milliseconds(70)) break;
+        // ... and after a release: delivered in the same frame as the release before it, a press is no press to a
+        // game that polls (it sees the button held all along). Fast taps on the touch punch button did nothing.
+        if (!release && std::chrono::steady_clock::now() - g_last_release < std::chrono::milliseconds(70)) break;
         if (!release) g_last_press = std::chrono::steady_clock::now();
+        else g_last_release = std::chrono::steady_clock::now();
         g_btn_queue.pop_front();
         Deliver(m[0], m[2]);
     }

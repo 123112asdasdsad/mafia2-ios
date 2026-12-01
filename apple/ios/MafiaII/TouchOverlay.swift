@@ -87,18 +87,16 @@ final class TouchOverlay: UIView {
         Button("arrow.uturn.left", "Пред.", .wheel(1), right: true, 268, bottom: false, 92, 18, .more),
         Button("square.grid.2x2.fill", "Группы", .weaponRow, right: true, 312, bottom: false, 92, 18, .more),
         // on foot
-        Button("burst.fill", "Огонь / удар", .mouse(Mouse.left), right: true, 66, bottom: true, 66, 34, .foot),
+        Button("burst.fill", "Огонь / удар", .mouse(Mouse.left), right: true, 66, bottom: true, 66, 34, [.foot, .fight]),
         Button("scope", "Прицел", .mouse(Mouse.right), right: true, 164, bottom: true, 60, 24, .foot),
         Button("hand.raised.fill", "Действие", .key(SC.e), right: true, 136, bottom: true, 136, 23, [.foot, .fight]),
-        Button("arrow.up", "Прыжок / блок", .key(SC.space), right: true, 62, bottom: true, 162, 23, .foot),
+        Button("arrow.up", "Прыжок / блок", .key(SC.space), right: true, 62, bottom: true, 162, 23, [.foot, .fight]),
         Button("car.fill", "Сесть", .key(SC.f), right: true, 240, bottom: true, 104, 20, [.foot, .fight]),
         Button("shield.lefthalf.filled", "Укрытие", .key(SC.lctrl), right: true, 182, bottom: true, 200, 20, .foot),
         Button("arrow.triangle.2.circlepath", "Перезарядка", .key(SC.r), right: true, 96, bottom: true, 236, 18, .foot),
         Button("figure.boxing", "Удар", .key(SC.q), right: true, 238, bottom: true, 32, 20, .foot),
         // fists (no weapon in hand): light and heavy punch, dodge
-        Button("figure.boxing", "Удар", .mouse(Mouse.left), right: true, 66, bottom: true, 66, 34, .fight),
         Button("bolt.fill", "Сильный удар", .mouse(Mouse.right), right: true, 164, bottom: true, 60, 26, .fight),
-        Button("shield.fill", "Блок", .key(SC.space), right: true, 62, bottom: true, 162, 25, .fight),  // the game: Space
         // in a car
         Button("parkingsign", "Ручник", .key(SC.space), right: true, 136, bottom: true, 140, 23, .car),
         Button("door.left.hand.open", "Выйти", .key(SC.f), right: true, 240, bottom: true, 110, 20, .car),
@@ -151,6 +149,7 @@ final class TouchOverlay: UIView {
     // situation (m2_game_state)
     private var gameMode = false, inCar = false, manualCar = false, stateKnown = false, lastPlayer = false
     private var lastPaused = false
+    private var lockedSince: Date?
     private var locked = false, unarmed = false, fighting = false, shopMenu = false
     // what the game's own HUD offers right now (m2_script.cpp ReadHudActions): use/open, enter a car, climb
     private var canAct = false, canEnter = false, canClimb = false
@@ -400,7 +399,15 @@ final class TouchOverlay: UIView {
         }
         inCar = stateKnown ? s & 2 != 0 : manualCar
         movie = s & 4 != 0
-        locked = player && s & 64 != 0
+        // The game also locks the controls for a moment inside fights (grabs, finishing moves): only a lock that
+        // lasts a second is a scripted scene. Showing the skip set at once took the punch button away mid-fight.
+        if player && s & 64 != 0 {
+            if lockedSince == nil { lockedSince = Date() }
+            locked = Date().timeIntervalSince(lockedSince!) > 1.0
+        } else {
+            lockedSince = nil
+            locked = false
+        }
         unarmed = s & 256 != 0
         fighting = s & 512 != 0
         shopMenu = player && s & 16384 != 0
@@ -430,7 +437,7 @@ final class TouchOverlay: UIView {
         }
         if let forced = ProcessInfo.processInfo.environment["M2_OVERLAY_CTX"] {  // test aid (simulator screenshots)
             gameMode = forced != "menu"; inCar = forced == "car"; movie = forced == "movie"
-            weaponOpen = false; moreOpen = false; fighting = forced == "fight"; locked = forced == "scene"
+            weaponOpen = false; moreOpen = false; fighting = forced == "fight"; locked = forced == "scene"; lockedSince = locked ? .distantPast : nil
             if forced == "menu" { lastPlayer = true }
         }
         if context != before { situationChanged() }
@@ -478,7 +485,28 @@ final class TouchOverlay: UIView {
     }
 
     // ---- input to the host ----
-    private func key(_ sc: Int, _ down: Bool) { m2_key(Int32(sc), down ? 1 : 0) }
+    // The game reads the keyboard once a frame. A tap shorter than a frame (press and release in one pump of
+    // events) would never be seen as down, so a key stays down for at least 0.12 s; a new press cancels a
+    // release that is still waiting.
+    private var keyDownAt: [Int: Date] = [:]
+    private var keyGen: [Int: Int] = [:]
+    private func key(_ sc: Int, _ down: Bool) {
+        keyGen[sc, default: 0] += 1
+        if down {
+            keyDownAt[sc] = Date()
+            m2_key(Int32(sc), 1)
+            return
+        }
+        let held = Date().timeIntervalSince(keyDownAt[sc] ?? .distantPast)
+        if held >= 0.12 {
+            m2_key(Int32(sc), 0)
+        } else {
+            let gen = keyGen[sc]
+            DispatchQueue.main.asyncAfter(deadline: .now() + (0.12 - held)) {
+                if self.keyGen[sc] == gen { m2_key(Int32(sc), 0) }
+            }
+        }
+    }
     private func tapKey(_ sc: Int) {
         key(sc, true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { self.key(sc, false) }
@@ -646,6 +674,9 @@ final class TouchOverlay: UIView {
             applyVisibility(force: true)
             CATransaction.flush()
             return
+        }
+        for b in buttons {  // a finger that is gone without its end having been delivered: the button is free again
+            if let old = b.touch, old.phase == .ended || old.phase == .cancelled { release(b) }
         }
         for t in touches {
             let p = t.location(in: self)

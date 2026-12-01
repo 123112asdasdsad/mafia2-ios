@@ -120,7 +120,8 @@ final class LauncherController: UIViewController {
         stack.addArrangedSubview(resHint)
         resolutionChanged()
         segment("Экран", key: "screenMode", ["Широкий кадр", "16:9 с полями", "Растянуть 16:9"], def: 0)
-        segment("Кадры в секунду", key: "fpsLimit4", ["30", "40", "60", "Без лимита"], def: 2)
+        segment("Кадры в секунду", key: "fpsLimit5", ["Авто", "30", "40", "60", "Без лимита"], def: 0)
+        toggle("Быстрые тени (меньше нагрузка на видеокарту, края теней грубее)", key: "fastShadows", def: false)
         toggle("Ровный темп (60 / 40 / 30 по нагрузке и нагреву)", key: "fpsStable", def: true)
         toggle("Снижать кадры при нагреве телефона", key: "thermalCap", def: true)
         toggle("Счётчик кадров и статистика", key: "stats", def: true)
@@ -200,7 +201,7 @@ final class LauncherController: UIViewController {
         let r = min(2, max(0, d.object(forKey: "resolution") as? Int ?? 0))
         resHint.text = ["540p: ровные 60 кадров в городе (замерено на iPhone 16 Pro Max). Картинка увеличивается до экрана с повышением резкости.",
                         "720p: чётче, нагрузка на видеокарту в 1,8 раза выше, телефон греется сильнее.",
-                        "1080p: видеокарта iPhone держит в городе 30–40 кадров и быстро греет телефон."][r]
+                        "1080p: 60 кадров, пока телефон холодный; прогревшись, он держит 30–40. В режиме «Авто» темп сразу 40."][r]
     }
 
     private func presetChanged() {
@@ -221,8 +222,12 @@ final class LauncherController: UIViewController {
         let screen = min(2, max(0, d.object(forKey: "screenMode") as? Int ?? 0))
         setenv("MAFIA2RE_WIDE_VIEW", screen == 0 ? "1" : "0", 1)
         setenv("MAFIA2RE_SCREEN_FILL", screen == 2 ? "1" : "0", 1)
-        let limits = ["30", "40", "60", "0"]  // 40 divides the 120 Hz screen evenly, like 30 and 60
-        setenv("MAFIA2RE_FPS_LIMIT", limits[min(3, max(0, d.object(forKey: "fpsLimit4") as? Int ?? 2))], 1)
+        // Auto: 60 up to 720p, 40 at 1080p (a rate the phone can keep once it is warm; 40 divides the 120 Hz
+        // screen evenly, like 30 and 60)
+        let res = min(2, max(0, d.object(forKey: "resolution") as? Int ?? 0))
+        let limits = [res == 2 ? "40" : "60", "30", "40", "60", "0"]
+        setenv("MAFIA2RE_FPS_LIMIT", limits[min(4, max(0, d.object(forKey: "fpsLimit5") as? Int ?? 0))], 1)
+        if d.bool(forKey: "fastShadows") { setenv("DXVK_APPLE_SHADOW_FILTERED", "1", 1) }
         setenv("MAFIA2RE_FPS_STABLE", (d.object(forKey: "fpsStable") as? Bool ?? true) ? "1" : "0", 1)
         setenv("MAFIA2RE_RADAR_CORNER", (d.object(forKey: "radarCorner") as? Int ?? 1) == 1 ? "1" : "0", 1)
         setenv("MAFIA2RE_STATS", (d.object(forKey: "stats") as? Bool ?? true) ? "1" : "0", 1)

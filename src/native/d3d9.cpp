@@ -2001,11 +2001,21 @@ M(IDirect3DDevice9, Present) {
             const double secs = std::chrono::duration<double>(now - win).count();
             if (secs >= 3.0) {
                 const double fps = win_frames / secs;
+                static int failed_ups = 0;  // step-ups that did not hold: each one triples the wait for the next try
+                static auto up_at = now;
+                if (stable == 0 || now - up_at > std::chrono::seconds(45)) failed_ups = stable == 0 ? 0 : failed_ups;
                 if (fps < 12) {
                     // a loading screen or a scene change, not a rate the game runs at
                 } else if (fps < limit * 0.9 && limit > 30) {
                     const int down = fps >= 39 ? 40 : 30;
-                    if (stable && spare_secs == 0) retry_after = now + std::chrono::seconds(20);
+                    if (now - up_at < std::chrono::seconds(15)) {  // the last step up failed
+                        failed_ups = std::min(failed_ups + 1, 3);
+                        int wait = 20;
+                        for (int k = 0; k < failed_ups; ++k) wait *= 3;
+                        retry_after = now + std::chrono::seconds(wait);  // 60 s, 3 min, 9 min: no see-saw on a hot phone
+                    }
+                    up_at = now - std::chrono::seconds(100);
+                    if (stable && spare_secs == 0 && retry_after < now) retry_after = now + std::chrono::seconds(20);
                     Log("fps: %.0f of %d held, pacing at %d", fps, limit, down);
                     stable = down;
                     spare_secs = 0;
@@ -2016,6 +2026,7 @@ M(IDirect3DDevice9, Present) {
                         Log("fps: time to spare at %d, trying %d", stable, up);
                         stable = up >= 60 ? 0 : up;
                         spare_secs = 0;
+                        up_at = now;
                         retry_after = now + std::chrono::seconds(20);
                     }
                 } else {
