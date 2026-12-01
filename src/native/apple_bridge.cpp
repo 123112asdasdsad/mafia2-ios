@@ -19,6 +19,10 @@
 
 namespace native {
 extern std::atomic<float> g_fps;
+std::string StatsText();  // d3d9.cpp
+#if !TARGET_OS_IPHONE
+extern "C" void m2_macos_stats_overlay(void* ns_window);  // apple_overlay.mm
+#endif
 extern std::mutex g_present_mutex;
 extern bool g_surface_gone;
 extern SDL_Window* g_sdl_window;
@@ -53,6 +57,14 @@ __attribute__((weak)) int m2_ios_import_game(const char* game_dir) {
 
 // ---- called by Swift ----
 float m2_fps(void) { return g_fps.load(std::memory_order_relaxed); }
+
+// The statistics panel's text (d3d9.cpp StatsFrame; empty until the first second has passed, or with stats = 0).
+int m2_stats_text(char* buf, int size) {
+    if (!buf || size <= 0) return 0;
+    const std::string t = StatsText();
+    snprintf(buf, size_t(size), "%s", t.c_str());
+    return int(t.size());
+}
 
 // Bits: 1 a player exists, 2 in a vehicle, 4 a movie plays, 8 the player state is known, 16 a menu background plays.
 int m2_game_state(void) { return GameStateBits(); }
@@ -166,7 +178,10 @@ void AppleWindowCreated(SDL_Window* window) {
         Log("app: no UIKit window info (%s)", SDL_GetError());
     }
 #else
-    (void)window;
+    SDL_SysWMinfo info;
+    SDL_VERSION(&info.version);
+    if (SettingInt("stats", 1) && SDL_GetWindowWMInfo(window, &info) && info.subsystem == SDL_SYSWM_COCOA)
+        m2_macos_stats_overlay(static_cast<void*>(info.info.cocoa.window));
 #endif
 }
 

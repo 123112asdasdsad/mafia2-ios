@@ -74,6 +74,14 @@ static inline uint64_t M2AvailPhysBytes(void) {
 #endif
 }
 
+// The memory this process is charged with (its footprint, what jetsam counts), in bytes; for the statistics panel.
+static inline uint64_t M2UsedPhysBytes(void) {
+    task_vm_info_data_t vi;
+    mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vi, &n) != KERN_SUCCESS) return 0;
+    return (uint64_t)vi.phys_footprint;
+}
+
 // Signal context registers (arm64 Darwin: uc_mcontext is a pointer to __darwin_mcontext64).
 #if defined(__aarch64__)
 #define M2_UC_PC(uc) ((uintptr_t)(uc)->uc_mcontext->__ss.__pc)

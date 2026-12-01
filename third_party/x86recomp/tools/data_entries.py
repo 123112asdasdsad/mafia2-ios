@@ -119,6 +119,9 @@ def main():
         t = jmp_target(v)
         if t and t not in ends and not inside(t):
             found.add(t)
+    # Entries no scan finds, listed by the image's config (e.g. labels inside a function reached through a table of
+    # code addresses that also holds data).
+    found.update(getattr(recomp, "KNOWN_ENTRIES", ()))
     out = recomp.EXTRA_FUNCTIONS
     with open(out, "w") as f:
         f.write("# Function entries missing from functions.csv (tools/recomp/data_entries.py)\n")

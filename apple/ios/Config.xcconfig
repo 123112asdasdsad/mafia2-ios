@@ -12,7 +12,10 @@ M2_MOLTENVK = $(M2_DATA)/src/MoltenVK/MoltenVK/static/MoltenVK.xcframework/$(M2_
 // Paths are quoted: the checkout may sit in a folder with spaces.
 // The host's own library (force_load: each Win32 module registers its functions from a static initializer that
 // nothing references, so the linker would drop the module) and the recompiled game (libmafia2game.a: a stub without generated code).
-M2_LIBS = "-Wl,-force_load,$(M2_BUILD)/libmafia2core.a" "$(M2_BUILD)/libmafia2game.a" "$(M2_DXVK)/src/d3d9/libdxvk_d3d9_static.a" "$(M2_DXVK)/src/dxso/libdxso.a" "$(M2_DXVK)/src/dxvk/libdxvk.a" "$(M2_DXVK)/src/spirv/libspirv.a" "$(M2_DXVK)/src/vulkan/libvkcommon.a" "$(M2_DXVK)/src/wsi/libwsi.a" "$(M2_DXVK)/src/util/libutil.a" "$(M2_DXVK)/subprojects/libdisplay-info/libdisplay-info.a" "$(M2_DEPS)/lib/libSDL2.a" "$(M2_DEPS)/lib/libSDL2main.a" "$(M2_MOLTENVK)"
+M2_LIBS = "-Wl,-force_load,$(M2_BUILD)/libmafia2core.a" "$(M2_BUILD)/libmafia2game.a" "$(M2_DXVK)/src/d3d9/libdxvk_d3d9_static.a" "$(M2_DXVK)/src/dxso/libdxso.a" "$(M2_DXVK)/src/dxvk/libdxvk.a" "$(M2_DXVK)/src/spirv/libspirv.a" "$(M2_DXVK)/src/vulkan/libvkcommon.a" "$(M2_DXVK)/src/wsi/libwsi.a" "$(M2_DXVK)/src/util/libutil.a" "$(M2_DXVK)/subprojects/libdisplay-info/libdisplay-info.a" "$(M2_DEPS)/lib/libSDL2.a" "$(M2_DEPS)/lib/libSDL2main.a" "$(M2_MOLTENVK)" $(M2_FFMPEG_LIBS)
+// The game's Bink videos (apple/build-ffmpeg.sh ios|iossim; the host is built with them when they exist).
+M2_FFMPEG = $(M2_DEPS)/ffmpeg/lib
+M2_FFMPEG_LIBS = "$(M2_FFMPEG)/libavformat.a" "$(M2_FFMPEG)/libavcodec.a" "$(M2_FFMPEG)/libavutil.a"
 M2_FRAMEWORKS = -framework Metal -framework QuartzCore -framework IOSurface -framework UIKit -framework AVFoundation -framework AudioToolbox -framework CoreAudio -framework GameController -framework CoreHaptics -framework CoreMotion -framework CoreGraphics -framework CoreFoundation -framework Foundation -framework CoreBluetooth -framework OpenGLES
 // -export_dynamic: DXVK finds SDL in the program itself (dlsym); a 32 MiB main thread stack for the engine's frames.
 OTHER_LDFLAGS = $(M2_LIBS) $(M2_FRAMEWORKS) -lc++ -liconv -Wl,-export_dynamic -Wl,-stack_size,0x2000000

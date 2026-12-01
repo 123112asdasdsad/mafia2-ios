@@ -117,7 +117,9 @@ final class TouchOverlay: UIView {
         isOpaque = false
         fpsLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         fpsLabel.textColor = UIColor(white: 1, alpha: 0.7)
-        fpsLabel.isHidden = !defaults.bool(forKey: "showFps")
+        fpsLabel.numberOfLines = 0
+        fpsLabel.backgroundColor = UIColor(white: 0, alpha: 0.45)
+        fpsLabel.isHidden = true  // shown once the host has statistics (setting stats)
         addSubview(fpsLabel)
         link = CADisplayLink(target: self, selector: #selector(tick))
         link?.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 15)
@@ -186,7 +188,16 @@ final class TouchOverlay: UIView {
             if !gameMode, stickTouch != nil { releaseStick() }
             if inCar && stickRun { setRun(stick: false, button: runButtonHeld) }
         }
-        if !fpsLabel.isHidden { fpsLabel.text = String(format: "%.0f fps", m2_fps()) }
+        var stats = [CChar](repeating: 0, count: 512)
+        if m2_stats_text(&stats, Int32(stats.count)) > 0 {
+            let text = String(cString: stats)
+            if text != fpsLabel.text {
+                fpsLabel.text = text
+                let size = fpsLabel.sizeThatFits(CGSize(width: bounds.width - 16, height: 200))
+                fpsLabel.frame = CGRect(x: safeAreaInsets.left + 8, y: safeAreaInsets.top + 4, width: size.width, height: size.height)
+            }
+            fpsLabel.isHidden = false
+        }
         if context != before || wasHidden != movieHidden { setNeedsDisplay() }
     }
 

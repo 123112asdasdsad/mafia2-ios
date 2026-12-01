@@ -223,6 +223,43 @@ uint32_t g_present_count = 0;
 }  // namespace
 std::atomic<uint64_t> g_frames{0};  // presented frames (watchdog, perf log)
 extern std::atomic<float> g_fps;  // main.cpp: frames per second over the last second
+// The on-screen statistics panel (setting stats; the Apple shells draw the text over the game: apple_overlay.mm,
+// TouchOverlay.swift). Fed once a frame by the render thread, summed up once a second.
+static std::mutex g_stats_mutex;
+static std::string g_stats_text;
+static void StatsFrame(double frame_ms, double cpu_ms, uint32_t draws, uint32_t shadow_draws, uint32_t shaders, uint64_t copied) {
+    static const bool on = SettingInt("stats", 1) != 0;
+    if (!on) return;
+    static double sum_ms = 0, worst = 0, sum_cpu = 0;
+    static uint32_t frames = 0, slow = 0, sum_shaders = 0;
+    static uint64_t sum_draws = 0, sum_shadow = 0, sum_copied = 0;
+    sum_ms += frame_ms; sum_cpu += cpu_ms; ++frames;
+    if (frame_ms > worst) worst = frame_ms;
+    if (frame_ms > 33.4) ++slow;
+    sum_draws += draws; sum_shadow += shadow_draws; sum_shaders += shaders; sum_copied += copied;
+    if (sum_ms < 1000.0) return;
+    char b[512];
+    uint64_t used = 0;
+#ifdef __APPLE__
+    used = M2UsedPhysBytes();
+#endif
+    snprintf(b, sizeof b,
+             "FPS %.0f   frame %.1f ms   worst %.0f ms   slow frames %u\n"
+             "draws %llu (%llu shadow)   new shaders %u   copied %.0f MB/s\n"
+             "render thread CPU %.0f%%   RAM %.2f GB",
+             frames * 1000.0 / sum_ms, sum_ms / frames, worst, slow, (unsigned long long)(sum_draws / frames),
+             (unsigned long long)(sum_shadow / frames), sum_shaders, double(sum_copied) / 1048576.0 * 1000.0 / sum_ms,
+             sum_cpu * 100.0 / sum_ms, double(used) / 1073741824.0);
+    {
+        std::lock_guard<std::mutex> lock(g_stats_mutex);
+        g_stats_text = b;
+    }
+    sum_ms = worst = sum_cpu = 0; frames = slow = sum_shaders = 0; sum_draws = sum_shadow = sum_copied = 0;
+}
+std::string StatsText() {
+    std::lock_guard<std::mutex> lock(g_stats_mutex);
+    return g_stats_text;
+}
 namespace {
 constexpr uint32_t kGraveFrames = 3;
 
@@ -1032,8 +1069,202 @@ bool SaveBackbuffer(IDirect3DDevice9* dev, const std::string& name) {
 }
 // Debug console `drawshot N`: save the frame as it is right after the N-th draw call of a frame (0-based).
 std::atomic<int> g_draw_index{0}, g_shot_after_draw{-1};
+// MAFIA2RE_DRAW_SYNC=1 (diagnosis of a lost GPU device): after every draw the render thread waits until the GPU has
+// finished it. The first draw that does not finish within 3 s is logged with what it used: shaders (bytecode hash and
+// size), render targets and the textures bound to its stages.
+static uint32_t BytecodeHash(const std::vector<uint8_t>& b) {
+    uint32_t h = 2166136261u;
+    for (uint8_t x : b) h = (h ^ x) * 16777619u;
+    return h;
+}
+// Occlusion queries begun and not yet ended (QueryIssued), for the report below.
+static std::atomic<int> g_occ_open{0};
+template <typename S>
+static std::string DescribeShader(S* sh) {
+    if (!sh) return "none";
+    UINT size = 0;
+    sh->GetFunction(nullptr, &size);
+    std::vector<uint8_t> code(size);
+    if (size) sh->GetFunction(code.data(), &size);
+    char b[64];
+    snprintf(b, sizeof b, "%08x (%u bytes)", BytecodeHash(code), size);
+    sh->Release();
+    std::string r = b;
+    if (size <= 4096) {
+        r += " [";
+        for (UINT i = 0; i + 4 <= size; i += 4) {
+            uint32_t w;
+            memcpy(&w, &code[i], 4);
+            snprintf(b, sizeof b, i ? " %08x" : "%08x", w);
+            r += b;
+        }
+        r += "]";
+    }
+    return r;
+}
+// The arguments of the draw call in flight (render thread), for the report below.
+static thread_local char g_draw_note[160];
+void NoteDraw(const char* kind, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5, uint32_t a6) {
+    static const bool on = getenv("MAFIA2RE_DRAW_SYNC") != nullptr;
+    if (on) snprintf(g_draw_note, sizeof g_draw_note, "%s(%u, %u, %u, %u, %u, %u)", kind, a1, a2, a3, a4, a5, a6);
+}
+static void DrawSyncCheck(IDirect3DDevice9* d, int n) {
+    static const bool on = getenv("MAFIA2RE_DRAW_SYNC") != nullptr;
+    static bool reported = false;
+    if (!on || reported) return;
+    static IDirect3DQuery9* q = nullptr;
+    if (!q && FAILED(d->CreateQuery(D3DQUERYTYPE_EVENT, &q))) return;
+    q->Issue(D3DISSUE_END);
+    auto t0 = std::chrono::steady_clock::now();
+    HRESULT hr;
+    while ((hr = q->GetData(nullptr, 0, D3DGETDATA_FLUSH)) == S_FALSE) {
+        if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(3)) break;
+        std::this_thread::yield();
+    }
+    if (hr == S_OK) return;
+    reported = true;
+    IDirect3DVertexShader9* vs = nullptr;
+    IDirect3DPixelShader9* ps = nullptr;
+    d->GetVertexShader(&vs);
+    d->GetPixelShader(&ps);
+    Log("drawsync: draw %d of frame %llu did not finish (hr %08x): %s, vs %s, ps %s", n, (unsigned long long)g_frames.load(),
+        uint32_t(hr), g_draw_note, DescribeShader(vs).c_str(), DescribeShader(ps).c_str());
+    for (UINT s = 0; s < 4; ++s) {
+        IDirect3DVertexBuffer9* vb = nullptr;
+        UINT off = 0, stride = 0, freq = 0;
+        if (FAILED(d->GetStreamSource(s, &vb, &off, &stride)) || !vb) continue;
+        d->GetStreamSourceFreq(s, &freq);
+        D3DVERTEXBUFFER_DESC vd{};
+        vb->GetDesc(&vd);
+        Log("drawsync:   stream %u: %u bytes, offset %u, stride %u, freq %08x, usage %lx pool %u", s, vd.Size, off, stride,
+            freq, vd.Usage, uint32_t(vd.Pool));
+        vb->Release();
+    }
+    IDirect3DIndexBuffer9* ib = nullptr;
+    if (SUCCEEDED(d->GetIndices(&ib)) && ib) {
+        D3DINDEXBUFFER_DESC id{};
+        ib->GetDesc(&id);
+        Log("drawsync:   indices: %u bytes, format %u", id.Size, uint32_t(id.Format));
+        ib->Release();
+    }
+    DWORD blend = 0, z = 0;
+    d->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+    d->GetRenderState(D3DRS_ZENABLE, &z);
+    Log("drawsync:   alpha blend %lu, z %lu", blend, z);
+    for (DWORD i = 0; i < 4; ++i) {
+        IDirect3DSurface9* rt = nullptr;
+        if (FAILED(d->GetRenderTarget(i, &rt)) || !rt) continue;
+        D3DSURFACE_DESC sd;
+        rt->GetDesc(&sd);
+        Log("drawsync:   render target %lu: %ux%u format %u", i, sd.Width, sd.Height, uint32_t(sd.Format));
+        rt->Release();
+    }
+    IDirect3DSurface9* ds = nullptr;
+    if (SUCCEEDED(d->GetDepthStencilSurface(&ds)) && ds) {
+        D3DSURFACE_DESC sd;
+        ds->GetDesc(&sd);
+        Log("drawsync:   depth-stencil: %ux%u format %u (%08x) multisample %u usage %lx", sd.Width, sd.Height,
+            uint32_t(sd.Format), uint32_t(sd.Format), uint32_t(sd.MultiSampleType), sd.Usage);
+        ds->Release();
+    } else {
+        Log("drawsync:   depth-stencil: none");
+    }
+    D3DVIEWPORT9 vp{};
+    d->GetViewport(&vp);
+    RECT sc{};
+    d->GetScissorRect(&sc);
+    Log("drawsync:   viewport %lu,%lu %lux%lu z %g..%g, scissor %ld,%ld..%ld,%ld", vp.X, vp.Y, vp.Width, vp.Height,
+        double(vp.MinZ), double(vp.MaxZ), long(sc.left), long(sc.top), long(sc.right), long(sc.bottom));
+    static const struct { D3DRENDERSTATETYPE rs; const char* name; } kStates[] = {
+        {D3DRS_ZWRITEENABLE, "zwrite"}, {D3DRS_ZFUNC, "zfunc"}, {D3DRS_STENCILENABLE, "stencil"},
+        {D3DRS_STENCILFUNC, "stencilfunc"}, {D3DRS_STENCILPASS, "stencilpass"}, {D3DRS_STENCILFAIL, "stencilfail"},
+        {D3DRS_STENCILZFAIL, "stencilzfail"}, {D3DRS_STENCILREF, "stencilref"}, {D3DRS_STENCILMASK, "stencilmask"},
+        {D3DRS_STENCILWRITEMASK, "stencilwmask"}, {D3DRS_TWOSIDEDSTENCILMODE, "twosided"}, {D3DRS_CULLMODE, "cull"},
+        {D3DRS_FILLMODE, "fill"}, {D3DRS_COLORWRITEENABLE, "colorwrite"}, {D3DRS_SCISSORTESTENABLE, "scissortest"},
+        {D3DRS_CLIPPLANEENABLE, "clipplanes"}, {D3DRS_MULTISAMPLEANTIALIAS, "msaa"}, {D3DRS_MULTISAMPLEMASK, "msmask"},
+        {D3DRS_DEPTHBIAS, "depthbias"}, {D3DRS_SLOPESCALEDEPTHBIAS, "slopebias"}, {D3DRS_SRGBWRITEENABLE, "srgbwrite"},
+        {D3DRS_ALPHATESTENABLE, "alphatest"}, {D3DRS_ALPHAFUNC, "alphafunc"}, {D3DRS_POINTSIZE, "pointsize"},
+        {D3DRS_ADAPTIVETESS_X, "adaptivetess_x"}, {D3DRS_ADAPTIVETESS_Y, "adaptivetess_y"},
+        {D3DRS_ADAPTIVETESS_Z, "adaptivetess_z"}, {D3DRS_ADAPTIVETESS_W, "adaptivetess_w"}, {D3DRS_FOGENABLE, "fog"},
+        {D3DRS_SEPARATEALPHABLENDENABLE, "sepalpha"}, {D3DRS_SRCBLEND, "srcblend"}, {D3DRS_DESTBLEND, "destblend"},
+    };
+    std::string states;
+    for (auto& e : kStates) {
+        DWORD v = 0;
+        d->GetRenderState(e.rs, &v);
+        char b[48];
+        snprintf(b, sizeof b, " %s=%lx", e.name, v);
+        states += b;
+    }
+    Log("drawsync:   states:%s", states.c_str());
+    Log("drawsync:   occlusion queries open: %d", g_occ_open.load());
+    IDirect3DVertexDeclaration9* decl = nullptr;
+    if (SUCCEEDED(d->GetVertexDeclaration(&decl)) && decl) {
+        D3DVERTEXELEMENT9 el[MAXD3DDECLLENGTH + 1];
+        UINT n_el = 0;
+        decl->GetDeclaration(el, &n_el);
+        for (UINT i = 0; i + 1 < n_el; ++i)
+            Log("drawsync:   decl: stream %u offset %u type %u usage %u index %u", el[i].Stream, el[i].Offset, el[i].Type,
+                el[i].Usage, el[i].UsageIndex);
+        decl->Release();
+    }
+    for (DWORD s = 0; s < 20; ++s) {
+        DWORD stage = s < 16 ? s : D3DVERTEXTEXTURESAMPLER0 + (s - 16);
+        IDirect3DBaseTexture9* t = nullptr;
+        if (FAILED(d->GetTexture(stage, &t)) || !t) continue;
+        D3DRESOURCETYPE type = t->GetType();
+        D3DSURFACE_DESC sd{};
+        if (type == D3DRTYPE_TEXTURE) static_cast<IDirect3DTexture9*>(t)->GetLevelDesc(0, &sd);
+        Log("drawsync:   texture stage %lu: type %u %ux%u format %u usage %lx levels %lu", stage, uint32_t(type), sd.Width,
+            sd.Height, uint32_t(sd.Format), sd.Usage, t->GetLevelCount());
+        t->Release();
+    }
+}
+
+// The same check after the non-draw GPU work: clears, copies, fills (MAFIA2RE_DRAW_SYNC).
+static void SyncAfterOp(IDirect3DDevice9* d, const char* what, Ctx* c) {
+    static const bool on = getenv("MAFIA2RE_DRAW_SYNC") != nullptr;
+    if (!on) return;
+    NoteDraw(what, Arg(c, 1), Arg(c, 2), Arg(c, 3), Arg(c, 4), Arg(c, 5), Arg(c, 6));
+    DrawSyncCheck(d, -1);
+}
+
+// Diagnosis (MAFIA2RE_BIAS_MUL / MAFIA2RE_SLOPE_MUL): the game's depth bias and slope-scaled bias, multiplied.
+DWORD BiasTweak(uint32_t state, uint32_t value) {
+    static const char* bm = getenv("MAFIA2RE_BIAS_MUL");
+    static const char* sm = getenv("MAFIA2RE_SLOPE_MUL");
+    const char* m = state == D3DRS_DEPTHBIAS ? bm : state == D3DRS_SLOPESCALEDEPTHBIAS ? sm : nullptr;
+    if (!m || !*m) return value;
+    float f;
+    memcpy(&f, &value, 4);
+    f *= float(atof(m));
+    memcpy(&value, &f, 4);
+    return value;
+}
+// Diagnosis (MAFIA2RE_BIAS_LOG): each distinct depth bias the game draws with, and the depth buffer it goes to.
+static void BiasLog(IDirect3DDevice9* d) {
+    static const bool on = getenv("MAFIA2RE_BIAS_LOG") != nullptr;
+    if (!on) return;
+    DWORD bias = 0, slope = 0, zw = 0;
+    d->GetRenderState(D3DRS_DEPTHBIAS, &bias);
+    d->GetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, &slope);
+    if (!bias && !slope) return;
+    d->GetRenderState(D3DRS_ZWRITEENABLE, &zw);
+    IDirect3DSurface9* ds = nullptr;
+    D3DSURFACE_DESC sd{};
+    if (SUCCEEDED(d->GetDepthStencilSurface(&ds)) && ds) { ds->GetDesc(&sd); ds->Release(); }
+    static std::set<std::string> seen;
+    char b[160];
+    float fb, fs;
+    memcpy(&fb, &bias, 4); memcpy(&fs, &slope, 4);
+    snprintf(b, sizeof b, "bias %g slope %g zwrite %lu, depth %ux%u format %u", double(fb), double(fs), zw, sd.Width, sd.Height, uint32_t(sd.Format));
+    if (seen.size() < 64 && seen.insert(b).second) Log("biaslog: %s", b);
+}
+
 void DebugAfterDraw(void* dev) {
+    BiasLog(static_cast<IDirect3DDevice9*>(dev));
     int n = g_draw_index.fetch_add(1);
+    DrawSyncCheck(static_cast<IDirect3DDevice9*>(dev), n);
     if (n == g_shot_after_draw.load()) {
         g_shot_after_draw = -1;
         SaveBackbuffer(static_cast<IDirect3DDevice9*>(dev), "shot_draw.ppm");
@@ -1229,10 +1460,17 @@ struct QueryState {
 };
 std::mutex g_query_mutex;
 std::unordered_map<IDirect3DQuery9*, QueryState> g_queries;
-void QueryIssued(IDirect3DQuery9* q, uint32_t flags) {
-    if (!(flags & D3DISSUE_BEGIN) || q->GetType() != D3DQUERYTYPE_OCCLUSION) return;
-    std::lock_guard<std::mutex> lock(g_query_mutex);
-    g_queries[q].faked = g_rt_is_occlusion && SkipOcclusionPass();
+// Returns true when the query must not reach the GPU (diagnostic MAFIA2RE_NO_OCCLUSION: every occlusion query is
+// answered "visible" by the host).
+bool QueryIssued(IDirect3DQuery9* q, uint32_t flags) {
+    static const bool none = getenv("MAFIA2RE_NO_OCCLUSION") != nullptr;
+    if (q->GetType() != D3DQUERYTYPE_OCCLUSION) return false;
+    g_occ_open += (flags & D3DISSUE_BEGIN) ? 1 : (flags & D3DISSUE_END) ? -1 : 0;
+    if (flags & D3DISSUE_BEGIN) {
+        std::lock_guard<std::mutex> lock(g_query_mutex);
+        g_queries[q].faked = none || (g_rt_is_occlusion && SkipOcclusionPass());
+    }
+    return none;
 }
 M(IDirect3DQuery9, GetData) {
     // Not timed: up to ~120k calls a second in busy scenes, and two clock reads each showed up in the profile.
@@ -1440,6 +1678,8 @@ M(IDirect3DDevice9, Present) {
         {   // per-frame deltas; a frame over 50 ms gets a line (at most 20 per 10 s)
             static uint32_t last_sh = 0, last_tex = 0, hitch_lines = 0;
             static uint64_t last_copied = 0, last_read = 0;
+            static uint32_t last_sh_stats = 0;
+            static uint64_t last_copied_stats = 0;
             const uint32_t sh = g_hitch_shaders.load(std::memory_order_relaxed), tex = g_hitch_textures.load(std::memory_order_relaxed);
             const uint64_t copied = g_hitch_copied.load(std::memory_order_relaxed), rd = g_io_total_bytes.load(std::memory_order_relaxed);
             // the render thread's own CPU time in this frame: close to frame_ms = heavy frame, much less = it waited
@@ -1460,6 +1700,8 @@ M(IDirect3DDevice9, Present) {
             last_sh = sh; last_tex = tex; last_copied = copied; last_read = rd;
             if (frame_ms > 0 && frame % 300 == 0)
                 Log("perf: frame %llu had %u draws (%u in shadow maps)", (unsigned long long)frame, g_frame_draws, g_frame_shadow_draws);
+            StatsFrame(frame_ms, frame_cpu, g_frame_draws, g_frame_shadow_draws, sh - last_sh_stats, copied - last_copied_stats);
+            last_sh_stats = sh; last_copied_stats = copied;
             g_frame_draws = g_frame_shadow_draws = 0;
         }
         if (frame == 300) VulkanDriverConfirm();  // 300 frames on the chosen driver: Turnip works on this phone
@@ -2385,6 +2627,7 @@ void GpuFrame(IDirect3DDevice9* dev, uint64_t frame) {
     }
 }
 
+void NoteDraw(const char* kind, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5, uint32_t a6);
 #include "d3d9_gen.inc"
 
 namespace {

@@ -453,6 +453,13 @@ int main(int argc, char** argv) {
     GuestThread* main_thread = AttachThread(1u << 20);  // the exe's SizeOfStackReserve
     StartProfiler();  // cpu_profile = 1: sampled hot spots in the log
     PinToBigCores();  // the game's main thread runs its whole frame: keep it on the fast cores
+#ifdef __APPLE__
+    // Apple displays run at 120 Hz (ProMotion): unpaced, the game swings between 120, 60 and 40 fps and every swing
+    // is felt as a hitch. 60 by default; fps_limit = 0 in mafia2re.ini lifts it.
+    if (Setting("fps_limit", "").empty()) setenv("MAFIA2RE_FPS_LIMIT", "60", 0);
+    // MoltenVK compiles Metal pipelines on several threads at once (DXVK asks for many when a new area streams in).
+    setenv("MVK_CONFIG_SHOULD_MAXIMIZE_CONCURRENT_COMPILATION", "1", 0);
+#endif
     // ADPF: the frame budget from fps_limit (60 when unlimited); Present reports each frame's work (d3d9.cpp).
     {
         int limit = SettingInt("fps_limit", 0);

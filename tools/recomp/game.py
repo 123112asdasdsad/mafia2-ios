@@ -23,3 +23,7 @@ PRE_HOOKS = {0x5d3f80: "Hook_LuaPcall", 0x5a0e70: "Hook_GameTick", 0x58c070: "Ho
              0x173db90: "Hook_RendererSetup"}  # one GPU: the game's shadow map cache stays on (m2_imports.cpp)
 # Host versions that can be switched off at run time (the recompiled original stays): m2_octree.h
 GATE_HOOKS = {0x66feb0: "Gate_OctreeQuery"}
+# The CRT's x87 math error handling (_87except/_ctrlfp, 0xe84b00-0xe8d900) jumps through descriptor tables in .data
+# (0x1ab0e70-0x1ab2450) whose slots are labels inside its functions, between data words: data_entries does not count
+# them as entries, and the first mission's math (a pow/exp edge case) reached them ("neither recompiled nor an import").
+KNOWN_ENTRIES = {0xe84cdc, 0xe84ced, 0xe84cf2, 0xe8d721, 0xe8d861}

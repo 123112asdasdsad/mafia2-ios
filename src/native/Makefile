@@ -147,6 +147,10 @@ else
 OBJS = $(SRCS:%.cpp=$(OUT)/%.o) $(GAME_OBJS)
 endif
 
+ifeq ($(PLATFORM),macos)
+OBJS += $(OUT)/apple_overlay.o
+endif
+
 all: $(OUT)/$(BINARY) $(EXTRA)
 
 $(OUT)/libturnipprobe.so: turnip_probe.cpp turnip_load.h
@@ -172,6 +176,10 @@ $(OUT)/bink.o: CXXFLAGS += $(BINK_FLAGS)
 $(OUT)/%.o: %.cpp guest.h win.h turnip_load.h darwin_compat.h $(RUNTIME)/runtime.h d3d9_gen.inc
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
+
+$(OUT)/apple_overlay.o: apple_overlay.mm
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -fobjc-arc -c -o $@ $<
 
 $(OUT)/recomp_stub_table.o: recomp_stub_table.c
 	@mkdir -p $(dir $@)

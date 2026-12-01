@@ -2,6 +2,7 @@
 
 
 float m2_fps(void);
+int m2_stats_text(char* buf, int size);
 // 1 a player exists, 2 in a vehicle, 4 a movie plays, 8 the player state is known, 16 a menu background plays
 int m2_game_state(void);
 void m2_surface_gone(void);
