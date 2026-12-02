@@ -35,6 +35,7 @@ final class TouchOverlay: UIView {
         static let edit = Ctx(rawValue: 512)      // the layout editor's own buttons
         static let shop = Ctx(rawValue: 32768)    // with .menu: a shop's menu (left with Backspace, not Esc)
         static let carKeys = Ctx(rawValue: 16384) // in a car with "buttons" steering: pedals and left/right
+        static let lockpick = Ctx(rawValue: 65536) // the lock-pin minigame: W / S move the pin, E fixes it
     }
 
     enum Action {
@@ -125,6 +126,11 @@ final class TouchOverlay: UIView {
         Button("arrow.uturn.backward", "Назад", .key(SC.escape), right: true, 150, bottom: true, 54, 23, .menu),
         // a shop's menu: the game leaves it with Backspace (Esc would open the pause menu over it)
         Button("arrow.uturn.backward", "Выйти", .key(SC.backspace), right: true, 150, bottom: true, 54, 23, .shop),
+        // picking a lock (m2_script.cpp LockpickBits): the game's own keys for the pin
+        Button("chevron.up", "Вверх (W)", .key(SC.w), right: false, 110, bottom: true, 178, 30, .lockpick),
+        Button("chevron.down", "Вниз (S)", .key(SC.s), right: false, 110, bottom: true, 62, 30, .lockpick),
+        Button("lock.fill", "Зафиксировать", .key(SC.e), right: true, 70, bottom: true, 80, 34, .lockpick),
+        Button("xmark", "Отмена", .key(SC.backspace), right: true, 170, bottom: true, 54, 22, .lockpick),
         Button("play.fill", "В игру", .toGame, right: true, 70, bottom: false, 40, 22, [.menu, .inMission]),
         // the game holds the controls (scripted scene, shop menu): the menu set plus a skip
         Button("forward.end.fill", "Пропустить", .sceneSkip, right: true, 74, bottom: true, 64, 34, .scene),
@@ -150,7 +156,7 @@ final class TouchOverlay: UIView {
     private var gameMode = false, inCar = false, manualCar = false, stateKnown = false, lastPlayer = false
     private var lastPaused = false
     private var lockedSince: Date?
-    private var locked = false, unarmed = false, fighting = false, shopMenu = false
+    private var locked = false, unarmed = false, fighting = false, shopMenu = false, lockpicking = false
     // what the game's own HUD offers right now (m2_script.cpp ReadHudActions): use/open, enter a car, climb
     private var canAct = false, canEnter = false, canClimb = false
     private var contextual: Bool { defaults.object(forKey: "contextActions") as? Bool ?? true }
@@ -332,6 +338,7 @@ final class TouchOverlay: UIView {
         if editing { return Self.editSets[editSet].0 }
         if movie { return .movie }
         if !gameMode { return lastPlayer ? [.menu, .inMission] : .menu }
+        if lockpicking { return .lockpick }  // the lock-pin minigame (the controls may be reported locked meanwhile)
         if shopMenu { return [.menu, .shop] }  // a shop's menu: arrows, OK, leave
         if locked { return .scene }  // the game holds the controls (scripted scene): skip only
         if inCar { return .car }
@@ -344,7 +351,7 @@ final class TouchOverlay: UIView {
         if editing {
             if b.ctx.contains(.edit) { return true }
             if b.ctx.contains(.more) { return onFoot(c) }
-            if b.ctx.contains(.weap) || b.ctx.contains(.inMission) || b.ctx.contains(.scene) || b.ctx.contains(.movie) || b.ctx.contains(.shop) { return false }
+            if b.ctx.contains(.weap) || b.ctx.contains(.inMission) || b.ctx.contains(.scene) || b.ctx.contains(.movie) || b.ctx.contains(.shop) || b.ctx.contains(.lockpick) { return false }
             if case .editStart = b.action { return false }
             if b.ctx.contains(.carKeys) { return c == .car && carButtons }
             return !b.ctx.intersection(c).isEmpty
@@ -354,6 +361,7 @@ final class TouchOverlay: UIView {
         if b.ctx.contains(.inMission) { return c.contains(.inMission) }
         if b.ctx.contains(.scene) { return c.contains(.scene) }
         if b.ctx.contains(.shop) { return c.contains(.shop) }
+        if c == .lockpick || b.ctx.contains(.lockpick) { return c == .lockpick && b.ctx.contains(.lockpick) }
         if c.contains(.shop), case .key(let k) = b.action, k == SC.escape { return false }
         if case .editStart = b.action, c.contains(.shop) { return false }
         if b.ctx.contains(.carKeys) { return c == .car && carButtons }
@@ -411,6 +419,7 @@ final class TouchOverlay: UIView {
         unarmed = s & 256 != 0
         fighting = s & 512 != 0
         shopMenu = player && s & 16384 != 0
+        lockpicking = player && s & 65536 != 0
         let act = s & (1024 | 4096) != 0, enter = s & 2048 != 0, climb = s & 8192 != 0
         if enter && !defaults.bool(forKey: "seenEnterCar") { defaults.set(true, forKey: "seenEnterCar") }
         if act != canAct || enter != canEnter || climb != canClimb {

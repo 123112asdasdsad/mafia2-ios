@@ -422,6 +422,7 @@ int GameStateBits() {  // as nativeGameState: 1 player, 2 vehicle, 4 movie, 8 kn
     if ((st & 1) && sf && f > sf + 30) st |= 32;
     if ((st & 1) && !(st & (2 | 32 | 64))) st |= g_hud_bits.load(std::memory_order_relaxed);  // on foot, playing
     if (st & 1) st |= g_menu_bits.load(std::memory_order_relaxed);  // 16384: a shop menu is open (also under the pause menu)
+    if (st & 1) st |= LockpickBits();  // 65536: the player picks a lock (W / S, E, Backspace)
     return st | (g_movies_open.load(std::memory_order_relaxed) > 0 ? 4 : 0) |
            (g_menu_videos_open.load(std::memory_order_relaxed) > 0 ? 16 : 0);
 }
@@ -467,5 +468,38 @@ void InstallWideView() {
         return;
     }
     Log("wide_view: cutscenes without the 16:9 bars");
+}
+
+// ---- lockpicking: a door's lock component (door + 0x2f4) keeps its state at +8; 4 is "being picked" (the Lua
+// binding door:IsLockpicking, 0xd76380 -> 0x44a390, tests exactly that). Every change goes through the setter
+// 0x4eff00 (thiscall, the new state on the stack; door:StartLockpick reaches it through 0x4effe0 with 4). The pin
+// minigame on screen is played with W / S, E fixes the pin, Backspace gives up.
+std::atomic<uint32_t> g_lockpick_comp{0};
+namespace {
+constexpr uint32_t kLockSetState = 0x4eff00;
+RecompFn g_lock_set_state = nullptr;
+
+void LockSetState(Ctx* c) {
+    const uint32_t comp = c->ecx, st = R32(c->esp + 4);
+    g_lock_set_state(c);
+    const uint32_t cur = g_lockpick_comp.load(std::memory_order_relaxed);
+    if (st == 4) {
+        g_lockpick_comp.store(comp, std::memory_order_relaxed);
+        Log("lockpick: started on lock %08x", comp);
+    } else if (cur == comp) {
+        g_lockpick_comp.store(0, std::memory_order_relaxed);
+        Log("lockpick: lock %08x left the minigame (state %u)", comp, st);
+    }
+}
+}  // namespace
+
+int LockpickBits() {  // 65536 while the player picks a lock
+    const uint32_t comp = g_lockpick_comp.load(std::memory_order_relaxed);
+    return comp && GuestPtrOk(comp) && R32(comp + 8) == 4 ? 65536 : 0;
+}
+
+void InstallLockpickWatch() {
+    g_lock_set_state = RecompOverride(kLockSetState, LockSetState);
+    if (!g_lock_set_state) Log("lockpick: 0x%08x is not a recompiled function; no lockpick buttons", kLockSetState);
 }
 }  // namespace native
