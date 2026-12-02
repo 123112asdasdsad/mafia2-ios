@@ -1651,6 +1651,61 @@ void MaybeScreenshot(IDirect3DDevice9* dev) {
 // as presenting or recreating the swap chain on a destroyed window crashes in the Vulkan loader. A skipped present
 // just drops the frame.
 std::atomic<int> g_fps_cap{0};  // frames per second the shell allows while the phone is hot (0: no cap)
+
+// Load governor (setting load_governor, phones on by default): holds the frame rate by taking CPU work off the game
+// when it falls behind (a hot phone lowers its clocks; a crowded street doubles the work), and gives it back when
+// frames have time to spare. Level 0 is the player's settings; each level up lightens the game a step
+// (m2_script.cpp ApplyLoadLevel). Checked every second: under 95% of the target -> one level up (at most every
+// 2 s); 8 s in a row with nearly every frame paced (time to spare) -> one level down. A step down that fails
+// within 10 s doubles the wait before the next one (up to 2 min), so the level does not see-saw.
+std::atomic<int> g_load_level{0};
+int GameStateBits();  // m2_script.cpp
+static void LoadGovernor(int target, bool slept) {
+#if M2_MOBILE
+    static const int on = SettingInt("load_governor", 1);
+#else
+    static const int on = SettingInt("load_governor", 0);
+#endif
+    static const int max_level = SettingInt("load_governor_max", 5);
+    if (!on) return;
+    using clk = std::chrono::steady_clock;
+    static auto win = clk::now(), last_up = win, last_down = win, down_ok_after = win;
+    static int frames = 0, paced = 0, spare = 0, down_wait = 8;
+    ++frames;
+    paced += slept;
+    const auto now = clk::now();
+    const double secs = std::chrono::duration<double>(now - win).count();
+    if (secs < 1.0) return;
+    const double fps = frames / secs;
+    const bool spare_now = paced >= frames * 9 / 10 || fps >= target * 1.15;  // paced, or no limit and well above
+    win = now;
+    frames = paced = 0;
+    if (fps < 12) return;  // loading, a scene change
+    // only while playing: not in menus, movies, on pause or in a scripted scene (they run at their own pace)
+    if ((GameStateBits() & (1 | 4 | 16 | 32 | 64)) != 1) { spare = 0; return; }
+    int lvl = g_load_level.load(std::memory_order_relaxed);
+    if (fps < target * 0.95) {
+        spare = 0;
+        if (lvl < max_level && now - last_up >= std::chrono::seconds(2)) {
+            if (now - last_down < std::chrono::seconds(10)) down_wait = std::min(down_wait * 2, 120);  // the last step down did not hold
+            g_load_level.store(++lvl, std::memory_order_relaxed);
+            last_up = now;
+            Log("load: %.0f of %d fps, level %d", fps, target, lvl);
+        }
+    } else if (spare_now && lvl > 0) {
+        if (++spare >= down_wait && now >= down_ok_after) {
+            g_load_level.store(--lvl, std::memory_order_relaxed);
+            last_down = now;
+            down_ok_after = now + std::chrono::seconds(3);
+            spare = 0;
+            Log("load: time to spare at %d fps, level %d", target, lvl);
+        }
+    } else {
+        spare = 0;
+        if (now - last_down > std::chrono::seconds(60)) down_wait = 8;
+    }
+}
+int LoadLevel() { return g_load_level.load(std::memory_order_relaxed); }
 std::mutex g_present_mutex;
 bool g_surface_gone = false;  // under g_present_mutex
 
@@ -2041,6 +2096,7 @@ M(IDirect3DDevice9, Present) {
             if (now < next) { NsTimer pace(t_present_ns); std::this_thread::sleep_until(next); slept = true; }
             next = std::max(now, next) + std::chrono::microseconds(1000000 / limit);
         }
+        LoadGovernor(limit > 0 ? limit : 60, slept);
         if (stable_on && limit > 0) {
             ++win_frames;
             win_slept += slept;

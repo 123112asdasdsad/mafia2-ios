@@ -74,7 +74,11 @@ float m2_fps(void) { return g_fps.load(std::memory_order_relaxed); }
 // The statistics panel's text (d3d9.cpp StatsFrame; empty until the first second has passed, or with stats = 0).
 int m2_stats_text(char* buf, int size) {
     if (!buf || size <= 0) return 0;
-    const std::string t = StatsText();
+    std::string t = StatsText();
+    if (!t.empty()) {  // the load governor's level (d3d9.cpp LoadGovernor): 0 = the player's settings
+        const int lvl = native::LoadLevel();
+        if (lvl > 0) t += "   load -" + std::to_string(lvl);
+    }
     snprintf(buf, size_t(size), "%s", t.c_str());
     return int(t.size());
 }

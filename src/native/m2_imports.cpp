@@ -1,3 +1,5 @@
+#include <unordered_map>
+#include <mutex>
 // Imports of mafia2.exe that nothing else in the host implements: the Steam wrapper (common.dll: GOG builds run without
 // Steam), the PhysX/APEX loader glue (the real PhysXCore/APEX run as recompiled images), the waveOut/ACM audio imports,
 // small Win32 leftovers, and native replacements of hot game functions (Native_<va>, NATIVE_OVERRIDES in
@@ -637,12 +639,28 @@ extern "C" void Hook_ClothSolve(Ctx* c) {
         const int v = native::SettingInt("cloth_iterations", -1);
         return v >= 0 ? v : detail == 0 ? 2 : detail == 1 ? 3 : 0;
     }();
-    if (cap <= 0 || !c->ecx) return;
+    if (!c->ecx) return;
+    // The load governor (d3d9.cpp LoadGovernor) lowers it to 2 from level 1 while the frame rate is not held, and
+    // gives the cloth its own count back below that: each cloth's original count is kept here.
+    const int want = native::LoadLevel() >= 1 ? (cap > 0 && cap < 2 ? cap : 2) : cap;
+    static std::mutex mu;
+    static std::unordered_map<uint32_t, uint32_t> orig;
     const uint32_t iters = R32(c->ecx + 0x80);
-    if (iters <= uint32_t(cap)) return;
+    uint32_t o;
+    {
+        std::lock_guard<std::mutex> lock(mu);
+        auto it = orig.find(c->ecx);
+        if (it == orig.end()) {
+            if (orig.size() > 512) orig.clear();
+            it = orig.emplace(c->ecx, iters).first;
+        }
+        o = it->second;
+    }
+    const uint32_t target = want > 0 && o > uint32_t(want) ? uint32_t(want) : o;
+    if (iters == target) return;
     static std::atomic<bool> logged{false};
-    if (!logged.exchange(true)) native::Log("cloth: solver iterations %u -> %d (cloth_iterations / game_detail)", iters, cap);
-    W32(c->ecx + 0x80, uint32_t(cap));
+    if (!logged.exchange(true)) native::Log("cloth: solver iterations %u -> %u (cloth_iterations / game_detail / load level)", iters, target);
+    W32(c->ecx + 0x80, target);
 }
 // NxScene::createCloth(const NxClothDesc& desc): safety net against NaN poses (once caused by the recompiler dropping
 // flags at ret). A NaN globalPose makes PhysX reject the cloth, so it is replaced by identity and

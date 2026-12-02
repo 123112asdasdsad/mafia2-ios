@@ -187,17 +187,29 @@ static void ApplyCityDensity() {
     const int detail = SettingInt("game_detail", -1);
 #endif
     static const int kByDetail[3] = {50, 75, 100};
-    static const int pct = SettingInt("city_density", detail >= 0 && detail <= 2 ? kByDetail[detail] : 100);
-    if (pct >= 100) return;
+    static const int base = SettingInt("city_density", detail >= 0 && detail <= 2 ? kByDetail[detail] : 100);
+    // the load governor (d3d9.cpp) thins the traffic while the frame rate is not held: level 2 three quarters of
+    // the player's density, level 4 and up a half
+    const int lvl = LoadLevel();
+    const int pct = lvl >= 4 ? base / 2 : lvl >= 2 ? base * 3 / 4 : base;
+    static int s_pct = 100;
     static uint32_t s_orig[2], s_set[2];
+    static bool s_have[2];
     for (int i = 0; i < 2; ++i) {
         const uint32_t a = 0x1aa92acu + 4 * i, v = R32(a);
-        if (v == s_set[i]) continue;  // still our value (or 0 before the first script call)
-        s_orig[i] = v;
-        s_set[i] = v * uint32_t(pct < 0 ? 0 : pct) / 100;
+        const bool ours = s_have[i] && v == s_set[i];
+        if (ours && pct == s_pct) continue;  // still our value at the current density
+        if (!ours) {  // a script set a new cap (or the first look): that is the original
+            if (pct >= 100) { s_have[i] = false; continue; }
+            s_orig[i] = v;
+        }
+        s_set[i] = s_orig[i] * uint32_t(pct < 0 ? 0 : pct > 100 ? 100 : pct) / 100;
+        s_have[i] = true;
+        if (s_set[i] == v) continue;
         W32(a, s_set[i]);
         Log("city density %d%%: %s cars %u -> %u", pct, i ? "parked" : "moving", v, s_set[i]);
     }
+    s_pct = pct;
 }
 
 // Draw distance below the PC's lowest. The geometry-detail setter (f_00b50100) ends in f_00b43d40(option 0x16, scale):
@@ -215,22 +227,34 @@ static void ApplyLodScale(Ctx* c) {
 #else
     static const int pct = SettingInt("lod_scale_pct", 0);
 #endif
-    if (pct <= 0) return;
+    // The scale the player's settings give: lod_scale_pct, or the game's own for the geometry detail
+    // (1.0 / 1.3 / 1.6 for low / medium / high). The load governor (d3d9.cpp) shortens it while the frame rate is
+    // not held: level 3 to 85%, level 5 to 70% (never below 0.7).
+    static const int detail = SettingInt("game_detail", 0);
+    const int base = pct > 0 ? pct : detail >= 2 ? 160 : detail == 1 ? 130 : 100;
+    const int lvl = LoadLevel();
+    int want = lvl >= 5 ? base * 70 / 100 : lvl >= 3 ? base * 85 / 100 : base;
+    if (want < 70 && base >= 70) want = 70;
+    static int s_applied = -1;
+    if (pct <= 0 && want == base && s_applied < 0) return;  // the game's own value, never changed
     static uint32_t done_gen = 0;
     static uint64_t wait_until = 0;
     const uint32_t gen = g_video_options_gen.load(std::memory_order_relaxed);
     const uint32_t self = g_video_options_this.load(std::memory_order_relaxed);
-    if (!self || gen == done_gen) return;
+    if (!self || (gen == done_gen && want == s_applied)) return;
     const uint64_t frame = g_frames.load(std::memory_order_relaxed);
-    if (!wait_until) wait_until = frame + 30;  // after the setter (and the ones that follow it) have run
-    if (frame < wait_until) return;
-    wait_until = 0;
+    if (gen != done_gen) {
+        if (!wait_until) wait_until = frame + 30;  // after the setter (and the ones that follow it) have run
+        if (frame < wait_until) return;
+        wait_until = 0;
+    }
     done_gen = gen;
-    const float scale = float(pct) / 100.0f;
+    s_applied = want;
+    const float scale = float(want) / 100.0f;
     uint32_t bits;
     memcpy(&bits, &scale, 4);
     GuestCallFrom(c, 0x00b43d40u, {0x16u, bits}, self);
-    Log("video option LOD distance scale -> %.2f (setting lod_scale_pct)", scale);
+    Log("video option LOD distance scale -> %.2f (setting lod_scale_pct, load level %d)", scale, lvl);
 }
 
 // ---- the game's HUD (the object at [0x1cba618]; +0x54 the action/message panel, +0x58 the radar) ----

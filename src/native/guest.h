@@ -80,6 +80,7 @@ RecompFn RecompOverride(uint32_t va, RecompFn fn);  // runtime.cpp: a host funct
 void InstallWideView();                              // m2_script.cpp: setting wide_view
 void InstallLockpickWatch();                         // m2_script.cpp: lockpick minigame -> state bit 65536
 int LockpickBits();
+int LoadLevel();                                      // d3d9.cpp: load governor level (0 = the player's settings)
 
 // ---- calls into guest code ----
 // Calls the recompiled function at `va` with stdcall/cdecl arguments on the current guest thread's stack; returns
