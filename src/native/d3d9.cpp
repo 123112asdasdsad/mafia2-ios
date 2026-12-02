@@ -1,6 +1,7 @@
 #ifdef __APPLE__
 #include <TargetConditionals.h>
 #include <pthread.h>
+#include <mach/mach.h>
 #endif
 #include <time.h>
 #ifdef __ANDROID__
@@ -1904,6 +1905,49 @@ M(IDirect3DQuery9, GetData) {
 }
 
 // Top 5 thread names by CPU since the last call (same-named threads grouped), from /proc/self/task/*/stat.
+#ifdef __APPLE__
+// Apple: Mach thread times (no /proc). Threads are grouped by name (guest threads "g<start address>", "game-main",
+// "render" for the thread that presents; DXVK and Metal name theirs). Busy cores per group over the interval.
+void LogCpuByThread(double secs) {
+    static std::map<uint64_t, uint64_t> prev;  // thread id -> user + system ns
+    struct G { int n = 0; uint64_t ns = 0; };
+    std::map<std::string, G> groups;
+    thread_act_array_t list = nullptr;
+    mach_msg_type_number_t count = 0;
+    if (task_threads(mach_task_self(), &list, &count) == KERN_SUCCESS) {
+        for (mach_msg_type_number_t i = 0; i < count; ++i) {
+            thread_identifier_info_data_t id{};
+            mach_msg_type_number_t n1 = THREAD_IDENTIFIER_INFO_COUNT;
+            thread_extended_info_data_t ext{};
+            mach_msg_type_number_t n2 = THREAD_EXTENDED_INFO_COUNT;
+            if (thread_info(list[i], THREAD_IDENTIFIER_INFO, (thread_info_t)&id, &n1) == KERN_SUCCESS &&
+                thread_info(list[i], THREAD_EXTENDED_INFO, (thread_info_t)&ext, &n2) == KERN_SUCCESS) {
+                const uint64_t t = ext.pth_user_time + ext.pth_system_time;
+                auto it = prev.find(id.thread_id);
+                const uint64_t d = it == prev.end() ? 0 : t - it->second;
+                prev[id.thread_id] = t;
+                std::string name = ext.pth_name[0] ? std::string(ext.pth_name) : std::string("?");
+                G& g = groups[name];
+                ++g.n;
+                g.ns += d;
+            }
+            mach_port_deallocate(mach_task_self(), list[i]);
+        }
+        vm_deallocate(mach_task_self(), (vm_address_t)list, count * sizeof(thread_act_t));
+    }
+    std::vector<std::pair<std::string, G>> v(groups.begin(), groups.end());
+    std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.second.ns > b.second.ns; });
+    std::string out;
+    double total = 0;
+    for (auto& e : v) total += double(e.second.ns) / 1e9 / secs;
+    for (size_t i = 0; i < v.size() && i < 10; ++i) {
+        char b[96];
+        snprintf(b, sizeof b, "%s%s x%d %.2f", i ? ", " : "", v[i].first.c_str(), v[i].second.n, double(v[i].second.ns) / 1e9 / secs);
+        out += b;
+    }
+    Log("perf: cpu by thread (cores, total %.2f): %s", total, out.c_str());
+}
+#else
 void LogCpuByThread(double secs) {
     static std::map<int, uint64_t> prev;
     static const double tck = double(sysconf(_SC_CLK_TCK));
@@ -1943,6 +1987,7 @@ void LogCpuByThread(double secs) {
     }
     Log("perf: cpu by thread (cores): %s", out.c_str());
 }
+#endif
 void RtLog();
 void ApiLog(uint64_t frame);
 void GpuFrame(IDirect3DDevice9* dev, uint64_t frame);
@@ -2145,6 +2190,10 @@ M(IDirect3DDevice9, Present) {
     EnvFrameReset();
     ::PinDxvkThreads();
     native::g_render_tid.store(uint32_t(gettid()), std::memory_order_relaxed);
+#ifdef __APPLE__
+    static thread_local bool t_named = false;  // perf: cpu by thread
+    if (!t_named) { t_named = true; pthread_setname_np("render"); }
+#endif
     MaybeScreenshot(dev);
     GpuFrame(dev, frame);
     RECT bars;

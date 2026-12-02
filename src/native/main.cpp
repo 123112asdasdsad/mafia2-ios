@@ -595,7 +595,12 @@ int main(int argc, char** argv) {
     Log("entry point %08x", g_engine.entry);
     // The CRT startup normally leaves through ExitProcess; returning means it gave up.
     struct Run {
-        static void Entry(void* out) { *static_cast<uint32_t*>(out) = GuestCall(g_engine.entry, {}); }
+        static void Entry(void* out) {
+#ifdef __APPLE__
+            pthread_setname_np("game-main");  // perf: cpu by thread
+#endif
+            *static_cast<uint32_t*>(out) = GuestCall(g_engine.entry, {});
+        }
     };
     uint32_t code = 0;
 #ifdef __APPLE__

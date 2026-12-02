@@ -811,6 +811,11 @@ K(CreateThread) {
         t->host_tid = int(gettid());
 #ifdef __APPLE__
         t->host_thread = pthread_self();
+        {
+            char nm[16];
+            snprintf(nm, sizeof nm, "g%08x", start);  // perf: cpu by thread
+            pthread_setname_np(nm);
+        }
 #endif
         t->id = g->id;
         id.store(g->id);
