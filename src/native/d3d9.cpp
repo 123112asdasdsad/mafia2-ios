@@ -1028,9 +1028,11 @@ M(IDirect3DDevice9, CreateAdditionalSwapChain) {
 void AbPoll(uint64_t frame);
 void EnvFrameReset();
 extern int g_ab;
+void ReleaseHostTargets(IDirect3DDevice9* dev);
 M(IDirect3DDevice9, Reset) {
     D3DPRESENT_PARAMETERS pp = ToHost(Arg(c, 1));
     DrainGraves(true);
+    ReleaseHostTargets(Host<IDirect3DDevice9>(Arg(c, 0)));
     HRESULT hr = Host<IDirect3DDevice9>(Arg(c, 0))->Reset(&pp);
     Log("Reset %ux%u msaa %u/%u interval %u -> %08x", pp.BackBufferWidth, pp.BackBufferHeight, pp.MultiSampleType,
         pp.MultiSampleQuality, pp.PresentationInterval, uint32_t(hr));
@@ -2788,14 +2790,28 @@ void RtTrack(uint32_t index, IDirect3DSurface9* s) {
 // renders only the area every attachment covers, 32x32: the rest of the shadow map stayed cleared and lights and
 // shadows came out as streaks. Such passes get a colour target of the NULL format (no memory, no attachment in
 // DXVK) as large as the depth map instead.
+std::map<std::pair<UINT, UINT>, IDirect3DSurface9*> g_null_targets;  // host-owned, released before a Reset
+// Reset fails (D3DERR_INVALIDCALL) while default-pool resources live: the game frees its own, the host frees these.
+// Kept, the game hung for 10 s and then crashed after changing a video option in its menu.
+void ReleaseHostTargets(IDirect3DDevice9* dev) {
+    for (auto& kv : g_null_targets) {
+        if (!kv.second) continue;
+        IDirect3DSurface9* cur = nullptr;
+        if (SUCCEEDED(dev->GetRenderTarget(0, &cur)) && cur) {
+            if (cur == kv.second) dev->SetRenderTarget(0, nullptr);
+            cur->Release();
+        }
+        kv.second->Release();
+    }
+    g_null_targets.clear();
+}
 IDirect3DSurface9* ShadowColorTarget(IDirect3DDevice9* dev, uint32_t index, IDirect3DSurface9* s) {
     static const bool on = SettingInt("shadow_null_rt", 1) != 0;
     if (!on || index != 0 || !s || !g_ds_desc.Width) return s;
     D3DSURFACE_DESC d{};
     if (FAILED(s->GetDesc(&d)) || d.Width != 32 || d.Height != 32) return s;
     if (g_ds_desc.Width <= 32 || g_ds_desc.Format == D3DFMT_D24S8) return s;  // cube faces, HDR: real depth+stencil
-    static std::map<std::pair<UINT, UINT>, IDirect3DSurface9*> nulls;
-    IDirect3DSurface9*& n = nulls[{g_ds_desc.Width, g_ds_desc.Height}];
+    IDirect3DSurface9*& n = g_null_targets[{g_ds_desc.Width, g_ds_desc.Height}];
     if (!n) {
         HRESULT r = dev->CreateRenderTarget(g_ds_desc.Width, g_ds_desc.Height, D3DFORMAT(MAKEFOURCC('N', 'U', 'L', 'L')),
                                             D3DMULTISAMPLE_NONE, 0, FALSE, &n, nullptr);
