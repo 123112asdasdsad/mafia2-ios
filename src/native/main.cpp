@@ -571,6 +571,7 @@ int main(int argc, char** argv) {
     // GOG's build still drives Steam interfaces through common.dll; their thiscall methods pop an unknown number of
     // argument dwords, which a generic stub cannot do. Steam integration is switched off (the flag the game itself checks).
     W8(0x01a95fecu, 0);
+    InstallMapWatch();  // the map screen: its own touch gestures (m2_script.cpp)
     InstallWideView();  // wide_view: cutscenes without the game's 16:9 bars (m2_script.cpp)
     g_engine_lo = g_engine.base;
     g_engine_hi = g_engine.base + g_engine.size;

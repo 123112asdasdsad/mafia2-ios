@@ -417,6 +417,29 @@ static void ApplySpeedometerPlace(Ctx* c) {
     }
 }
 
+// ---- the map screen (class built by 0x4fb360, opened through MapScreen). Its method 0x503a30 runs every frame
+// while the map is open and never otherwise (counted on the bench: 60 of 60 frames with the map, none in the pause
+// menu or in play). It is called through the screen's vtable, so RecompOverride reaches it: the frame it last ran
+// gives the state bit 131072, for the touch overlay's map gestures (drag pans, pinch zooms, tap sets a marker).
+namespace {
+constexpr uint32_t kMapUpdate = 0x503a30;
+RecompFn g_map_update = nullptr;
+std::atomic<uint64_t> g_map_frame{0};
+void MapUpdate(Ctx* c) {
+    g_map_frame.store(g_frames.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+    g_map_update(c);
+}
+}  // namespace
+
+void native::InstallMapWatch() {
+    g_map_update = RecompOverride(kMapUpdate, MapUpdate);
+    if (!g_map_update) Log("map: 0x%08x is not a recompiled function; no map gestures", kMapUpdate);
+}
+int MapBits() {  // 131072 while the map screen is open
+    const uint64_t f = g_map_frame.load(std::memory_order_relaxed);
+    return f && g_frames.load(std::memory_order_relaxed) < f + 10 ? 131072 : 0;
+}
+
 // The main thread's game tick: no Lua on the stack here, so a chunk can run on the main state.
 extern "C" void Hook_GameTick(Ctx* c) {
     t_tick_thread = true;
@@ -505,6 +528,7 @@ int GameStateBits() {  // as nativeGameState: 1 player, 2 vehicle, 4 movie, 8 kn
     if ((st & 1) && !(st & (2 | 32 | 64))) st |= g_hud_bits.load(std::memory_order_relaxed);  // on foot, playing
     if (st & 1) st |= g_menu_bits.load(std::memory_order_relaxed);  // 16384: a shop menu is open (also under the pause menu)
     if (st & 1) st |= LockpickBits();  // 65536: the player picks a lock (W / S, E, Backspace)
+    st |= MapBits();  // 131072: the map screen is open (drag pans, pinch zooms, tap sets a marker)
     return st | (g_movies_open.load(std::memory_order_relaxed) > 0 ? 4 : 0) |
            (g_menu_videos_open.load(std::memory_order_relaxed) > 0 ? 16 : 0);
 }

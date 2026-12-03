@@ -7,6 +7,7 @@
 //   key <SDL key name>              tap (0.15 s);  down <key> / up <key>: hold and let go
 //   mouse <dx> <dy> [sec]           move the camera, spread over sec
 //   click|mdown|mup left|right      mouse button
+//   wheel <n> / cursor <dx> <dy>    mouse wheel / menu cursor (as the iOS overlay's pinch and drag)
 //   shot <name>                     screenshot (shot_now -> autoplay_<name>.ppm)
 //   lua <chunk>                     run Lua in the game (lua_cmd.lua, result in the log)
 //   log <text>                      a line in the log
@@ -32,6 +33,8 @@ void InjectMouseButton(int button, bool down);
 void TouchCursor(float x, float y);  // input.cpp: the iOS touch overlay's menu cursor
 void TouchMouseButton(int button, bool down);
 void TouchTap(float x, float y);
+void TouchWheel(int steps);
+void TouchCursorBy(float dx, float dy);
 int GameStateBits();
 
 namespace {
@@ -213,6 +216,14 @@ void Start(const std::string& line) {
         float x = 0, y = 0;
         in >> x >> y;
         TouchTap(x, y);
+    } else if (op == "wheel") {  // wheel N: mouse wheel steps (+ away from the user), as the iOS overlay's pinch
+        int n = 0;
+        in >> n;
+        TouchWheel(n);
+    } else if (op == "cursor") {  // cursor DX DY: the menu cursor moved by window points, as a finger drag on iOS
+        float x = 0, y = 0;
+        in >> x >> y;
+        TouchCursorBy(x, y);
     } else if (op == "tdown" || op == "tup") {  // the left button at the touch cursor
         TouchMouseButton(SDL_BUTTON_LEFT, op == "tdown");
     } else if (op == "shot") {

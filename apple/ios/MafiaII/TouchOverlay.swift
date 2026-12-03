@@ -3,6 +3,8 @@
 //   movie      a skip button (Enter, then Esc if the movie still plays)
 //   menus      arrows, OK (Enter), back (Esc), "to the game" once a mission runs; a tap clicks where the finger is,
 //              a drag moves the game's cursor like a trackpad
+//   map        a drag moves the map (the game's own left-button drag), a pinch zooms (the mouse wheel), a double
+//              tap sets the marker at the cross in the middle (Enter); marker / zoom / back buttons
 //   on foot    stick on the left, camera on the right, fire/aim/action/jump/... on the right
 //   in a car   pedals, handbrake, horn, exit, radio, ...
 // Buttons are layers made once; a press only changes a layer's colour, so the game's main thread (which also runs
@@ -17,7 +19,8 @@ final class TouchOverlay: UIView {
 
     // SDL scancodes (SDL_scancode.h)
     enum SC {
-        static let a = 4, c = 6, d = 7, e = 8, f = 9, l = 15, m = 16, q = 20, r = 21, s = 22, w = 26, one = 30
+        static let a = 4, c = 6, d = 7, e = 8, f = 9, h = 11, l = 15, m = 16, q = 20, r = 21, s = 22, w = 26, one = 30
+        static let capsLock = 57
         static let enter = 40, escape = 41, backspace = 42, space = 44, period = 55
         static let right = 79, left = 80, down = 81, up = 82
         static let kp2 = 90, kp4 = 92, kp6 = 94, kp8 = 96
@@ -36,6 +39,7 @@ final class TouchOverlay: UIView {
         static let shop = Ctx(rawValue: 32768)    // with .menu: a shop's menu (left with Backspace, not Esc)
         static let carKeys = Ctx(rawValue: 16384) // in a car with "buttons" steering: pedals and left/right
         static let lockpick = Ctx(rawValue: 65536) // the lock-pin minigame: W / S move the pin, E fixes it
+        static let map = Ctx(rawValue: 131072)     // with .menu: the map screen (m2_script.cpp MapBits): gestures
     }
 
     enum Action {
@@ -87,17 +91,24 @@ final class TouchOverlay: UIView {
         Button("figure.run", "Бег", .key(SC.lshift), right: true, 136, bottom: false, 92, 18, .more),
         Button("arrow.uturn.left", "Пред.", .wheel(1), right: true, 268, bottom: false, 92, 18, .more),
         Button("square.grid.2x2.fill", "Группы", .weaponRow, right: true, 312, bottom: false, 92, 18, .more),
+        // holster (H) and walk / run (Caps Lock), from the game's own key table
+        Button("hand.raised.slash.fill", "Убрать оружие", .key(SC.h), right: true, 356, bottom: false, 92, 18, .more),
+        Button("figure.walk", "Шаг", .key(SC.capsLock), right: true, 400, bottom: false, 92, 18, .more),
         // on foot
         Button("burst.fill", "Огонь / удар", .mouse(Mouse.left), right: true, 66, bottom: true, 66, 34, [.foot, .fight]),
         Button("scope", "Прицел", .mouse(Mouse.right), right: true, 164, bottom: true, 60, 24, .foot),
-        Button("hand.raised.fill", "Действие", .key(SC.e), right: true, 136, bottom: true, 136, 23, [.foot, .fight]),
-        Button("arrow.up", "Прыжок / блок", .key(SC.space), right: true, 62, bottom: true, 162, 23, [.foot, .fight]),
+        Button("hand.raised.fill", "Действие", .key(SC.e), right: true, 136, bottom: true, 136, 23, .foot),
+        Button("arrow.up", "Прыжок / лезть", .key(SC.space), right: true, 62, bottom: true, 162, 23, .foot),
         Button("car.fill", "Сесть", .key(SC.f), right: true, 240, bottom: true, 104, 20, [.foot, .fight]),
         Button("shield.lefthalf.filled", "Укрытие", .key(SC.lctrl), right: true, 182, bottom: true, 200, 20, .foot),
         Button("arrow.triangle.2.circlepath", "Перезарядка", .key(SC.r), right: true, 96, bottom: true, 236, 18, .foot),
-        Button("figure.boxing", "Удар", .key(SC.q), right: true, 238, bottom: true, 32, 20, .foot),
+        // the game's "break" (smash a window, Q): only while its HUD offers it (m2_script.cpp ReadHudActions, 4096)
+        Button("hammer.fill", "Разбить", .key(SC.q), right: true, 238, bottom: true, 32, 20, .foot),
         // fists (no weapon in hand): light and heavy punch, dodge
         Button("bolt.fill", "Сильный удар", .mouse(Mouse.right), right: true, 164, bottom: true, 60, 26, .fight),
+        // the game's fist-fight keys (Options > Controls): dodge Space, taunt E
+        Button("figure.walk.motion", "Уклониться", .key(SC.space), right: true, 62, bottom: true, 162, 23, .fight),
+        Button("face.smiling.inverse", "Насмешка", .key(SC.e), right: true, 136, bottom: true, 136, 23, .fight),
         // in a car
         Button("parkingsign", "Ручник", .key(SC.space), right: true, 136, bottom: true, 140, 23, .car),
         Button("door.left.hand.open", "Выйти", .key(SC.f), right: true, 240, bottom: true, 110, 20, .car),
@@ -132,6 +143,10 @@ final class TouchOverlay: UIView {
         Button("lock.fill", "Зафиксировать", .key(SC.e), right: true, 70, bottom: true, 80, 34, .lockpick),
         Button("xmark", "Отмена", .key(SC.backspace), right: true, 170, bottom: true, 54, 22, .lockpick),
         Button("play.fill", "В игру", .toGame, right: true, 70, bottom: false, 40, 22, [.menu, .inMission]),
+        // the map: the game sets its marker at the cross in the middle with Enter; the wheel zooms
+        Button("mappin.and.ellipse", "Маркер", .key(SC.enter), right: true, 70, bottom: true, 80, 32, .map),
+        Button("plus.magnifyingglass", "Ближе", .wheel(2), right: false, 52, bottom: true, 150, 25, .map),
+        Button("minus.magnifyingglass", "Дальше", .wheel(-2), right: false, 52, bottom: true, 76, 25, .map),
         // the game holds the controls (scripted scene, shop menu): the menu set plus a skip
         Button("forward.end.fill", "Пропустить", .sceneSkip, right: true, 74, bottom: true, 64, 34, .scene),
         Button("list.bullet", "Меню", .toMenu, right: true, 70, bottom: false, 40, 18, .scene),
@@ -156,9 +171,9 @@ final class TouchOverlay: UIView {
     private var gameMode = false, inCar = false, manualCar = false, stateKnown = false, lastPlayer = false
     private var lastPaused = false
     private var lockedSince: Date?
-    private var locked = false, unarmed = false, fighting = false, shopMenu = false, lockpicking = false
+    private var locked = false, unarmed = false, fighting = false, shopMenu = false, lockpicking = false, mapOpen = false
     // what the game's own HUD offers right now (m2_script.cpp ReadHudActions): use/open, enter a car, climb
-    private var canAct = false, canEnter = false, canClimb = false
+    private var canAct = false, canEnter = false, canClimb = false, canBreak = false
     private var contextual: Bool { defaults.object(forKey: "contextActions") as? Bool ?? true }
     private var carButtons: Bool { defaults.integer(forKey: "carControl") == 1 }
     // layout editor
@@ -180,6 +195,11 @@ final class TouchOverlay: UIView {
     private var lookLast = CGPoint.zero, lookStart = CGPoint.zero
     private var lookStartTime = Date.distantPast
     private var lookMoved = false
+    // the map: one finger drags it (left button held), two pinch (wheel steps), a double tap sets the marker
+    private var mapDragging = false
+    private var pinchTouch: UITouch?
+    private var pinchDist: CGFloat = 0
+    private var lastMapTap = Date.distantPast
 
     private let haptic = UIImpactFeedbackGenerator(style: .light)
     private let fpsLabel = UILabel()
@@ -337,7 +357,11 @@ final class TouchOverlay: UIView {
     private var context: Ctx {
         if editing { return Self.editSets[editSet].0 }
         if movie { return .movie }
-        if !gameMode { return lastPlayer ? [.menu, .inMission] : .menu }
+        if !gameMode || mapOpen {
+            var c: Ctx = lastPlayer ? [.menu, .inMission] : .menu
+            if mapOpen { c.insert(.map) }
+            return c
+        }
         if lockpicking { return .lockpick }  // the lock-pin minigame (the controls may be reported locked meanwhile)
         if shopMenu { return [.menu, .shop] }  // a shop's menu: arrows, OK, leave
         if locked { return .scene }  // the game holds the controls (scripted scene): skip only
@@ -362,6 +386,11 @@ final class TouchOverlay: UIView {
         if b.ctx.contains(.scene) { return c.contains(.scene) }
         if b.ctx.contains(.shop) { return c.contains(.shop) }
         if c == .lockpick || b.ctx.contains(.lockpick) { return c == .lockpick && b.ctx.contains(.lockpick) }
+        if b.ctx.contains(.map) { return c.contains(.map) }
+        if c.contains(.map), b.ctx == .menu {  // the map: gestures instead of the arrows and OK; back stays
+            if case .key(let k) = b.action, k == SC.escape { return true }
+            return false
+        }
         if c.contains(.shop), case .key(let k) = b.action, k == SC.escape { return false }
         if case .editStart = b.action, c.contains(.shop) { return false }
         if b.ctx.contains(.carKeys) { return c == .car && carButtons }
@@ -372,6 +401,7 @@ final class TouchOverlay: UIView {
         if contextual && onFoot(c) && b.touch == nil {
             if b.caption == "Действие" && !canAct { return false }
             if b.caption == "Сесть" && !canEnter { return false }
+            if b.caption == "Разбить" && !canBreak { return false }
         }
         if case .editStart = b.action { return c.contains(.menu) && !c.contains(.scene) }
         return !b.ctx.intersection(c.subtracting([.inMission, .scene, .shop])).isEmpty
@@ -420,10 +450,11 @@ final class TouchOverlay: UIView {
         fighting = s & 512 != 0
         shopMenu = player && s & 16384 != 0
         lockpicking = player && s & 65536 != 0
-        let act = s & (1024 | 4096) != 0, enter = s & 2048 != 0, climb = s & 8192 != 0
+        mapOpen = s & 131072 != 0
+        let act = s & 1024 != 0, enter = s & 2048 != 0, climb = s & 8192 != 0, brk = s & 4096 != 0
         if enter && !defaults.bool(forKey: "seenEnterCar") { defaults.set(true, forKey: "seenEnterCar") }
-        if act != canAct || enter != canEnter || climb != canClimb {
-            canAct = act; canEnter = enter; canClimb = climb
+        if act != canAct || enter != canEnter || climb != canClimb || brk != canBreak {
+            canAct = act; canEnter = enter; canClimb = climb; canBreak = brk
             applyVisibility(force: true)
         }
         // a hot phone lowers its clocks: hold a rate it can keep (d3d9.cpp paces to it)
@@ -664,6 +695,64 @@ final class TouchOverlay: UIView {
         applyVisibility(force: true)
     }
 
+    // ---- the map: drag, pinch, double tap ----
+    private func mapTouchBegan(_ t: UITouch, _ p: CGPoint) {
+        if lookTouch == nil {
+            lookTouch = t
+            lookLast = p
+            lookStart = p
+            lookStartTime = Date()
+            lookMoved = false
+            // the game drags its map with the left button held: press where the finger is
+            m2_touch_cursor(Float(p.x), Float(p.y))
+            m2_touch_button(Int32(Mouse.left), 1)
+            mapDragging = true
+        } else if pinchTouch == nil, let first = lookTouch {
+            pinchTouch = t
+            if mapDragging { m2_touch_button(Int32(Mouse.left), 0); mapDragging = false }
+            let a = first.location(in: self)
+            pinchDist = max(20, hypot(p.x - a.x, p.y - a.y))
+        }
+    }
+
+    private func mapTouchMoved(_ t: UITouch, _ p: CGPoint) {
+        if let pt = pinchTouch, let lt = lookTouch {
+            let a = lt.location(in: self), b = pt.location(in: self)
+            let d = hypot(a.x - b.x, a.y - b.y)
+            let step: CGFloat = 1.16  // one wheel notch per 16 % of finger distance
+            while d > pinchDist * step { m2_wheel(1); pinchDist *= step; haptic.impactOccurred(intensity: 0.4) }
+            while d < pinchDist / step { m2_wheel(-1); pinchDist /= step; haptic.impactOccurred(intensity: 0.4) }
+            return
+        }
+        guard t === lookTouch, mapDragging else { return }
+        let dx = p.x - lookLast.x, dy = p.y - lookLast.y
+        if !lookMoved && hypot(p.x - lookStart.x, p.y - lookStart.y) > 6 { lookMoved = true }
+        // the engine accelerates the cursor: a little less than the finger keeps the map under it
+        if lookMoved { m2_cursor_by(Float(dx * 0.6), Float(dy * 0.6)) }
+        lookLast = p
+    }
+
+    private func mapTouchEnded(_ t: UITouch, cancelled: Bool = false) {
+        if pinchTouch != nil {  // the end of a pinch ends the whole gesture
+            pinchTouch = nil
+            lookTouch = nil
+            return
+        }
+        if mapDragging { m2_touch_button(Int32(Mouse.left), 0); mapDragging = false }
+        let tap = !cancelled && !lookMoved && Date().timeIntervalSince(lookStartTime) < 0.35
+        lookTouch = nil
+        guard tap else { return }
+        // a double tap: the marker at the cross (the first tap's click has moved the map there)
+        if Date().timeIntervalSince(lastMapTap) < 0.4 {
+            lastMapTap = .distantPast
+            haptic.impactOccurred()
+            m2_key(Int32(SC.enter), 1)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { m2_key(Int32(SC.enter), 0) }
+        } else {
+            lastMapTap = Date()
+        }
+    }
+
     // ---- touches ----
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         if padConnected { padConnected = false; applyVisibility(force: true) }  // the touch controls are back
@@ -699,6 +788,8 @@ final class TouchOverlay: UIView {
             } else if c.contains(.movie) {
                 haptic.impactOccurred()
                 skipMovie()  // anywhere on the screen during a movie
+            } else if c.contains(.map) {
+                mapTouchBegan(t, p)
             } else if lookTouch == nil {
                 lookTouch = t
                 lookLast = p
@@ -729,7 +820,9 @@ final class TouchOverlay: UIView {
                 }
                 continue
             }
-            if t === stickTouch {
+            if context.contains(.map), t === lookTouch || t === pinchTouch {
+                mapTouchMoved(t, p)
+            } else if t === stickTouch {
                 updateStick(p)
             } else if t === lookTouch {
                 let dx = p.x - lookLast.x, dy = p.y - lookLast.y
@@ -761,6 +854,8 @@ final class TouchOverlay: UIView {
             }
             if let b = buttons.first(where: { $0.touch === t }) {
                 release(b)
+            } else if t === pinchTouch || (t === lookTouch && (mapDragging || pinchTouch != nil)) {
+                mapTouchEnded(t)
             } else if t === stickTouch {
                 releaseStick()
             } else if t === lookTouch {
@@ -779,6 +874,7 @@ final class TouchOverlay: UIView {
         for t in touches {
             if t === dragTouch { dragButton = nil; dragStick = false; dragTouch = nil }
             if let b = buttons.first(where: { $0.touch === t }) { release(b) }
+            else if t === pinchTouch || (t === lookTouch && (mapDragging || pinchTouch != nil)) { mapTouchEnded(t, cancelled: true) }
             else if t === stickTouch { releaseStick() }
             else if t === lookTouch { lookTouch = nil }
         }

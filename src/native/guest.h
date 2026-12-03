@@ -77,6 +77,7 @@ GuestThread* AttachThread(uint32_t stack_size);
 void RegisterGuestThread();
 
 RecompFn RecompOverride(uint32_t va, RecompFn fn);  // runtime.cpp: a host function in place of an indirectly called one
+void InstallMapWatch();                             // m2_script.cpp: the map screen is open (state bit)
 void InstallWideView();                              // m2_script.cpp: setting wide_view
 int LockpickBits();
 int LoadLevel();                                      // d3d9.cpp: load governor level (0 = the player's settings)
