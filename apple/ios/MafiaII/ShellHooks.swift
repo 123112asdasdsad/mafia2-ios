@@ -125,7 +125,7 @@ final class LauncherController: UIViewController {
         toggle("Пропускать заставки NVIDIA и 2K", key: "skipLogos", def: true)
         toggle("Ровный темп (60 / 40 / 30 по нагрузке и нагреву)", key: "fpsStable", def: true)
         toggle("Снижать кадры при нагреве телефона", key: "thermalCap", def: true)
-        toggle("Держать 60 к/с: при нехватке убавлять трафик, ткань и дальность", key: "loadGovernor", def: true)
+        toggle("Убавлять трафик, ткань и дальность при нехватке кадров (почти не помогает)", key: "loadGovernor2", def: false)
         toggle("Счётчик кадров и статистика", key: "stats", def: true)
         header("Управление")
         segment("В машине", key: "carControl", ["Джойстик", "Кнопки"], def: 0)
@@ -230,7 +230,7 @@ final class LauncherController: UIViewController {
         let limits = [res == 2 ? "40" : "60", "30", "40", "60", "0"]
         setenv("MAFIA2RE_FPS_LIMIT", limits[min(4, max(0, d.object(forKey: "fpsLimit5") as? Int ?? 0))], 1)
         if d.bool(forKey: "fastShadows") { setenv("DXVK_APPLE_SHADOW_FILTERED", "1", 1) }
-        setenv("MAFIA2RE_LOAD_GOVERNOR", (d.object(forKey: "loadGovernor") as? Bool ?? true) ? "1" : "0", 1)
+        setenv("MAFIA2RE_LOAD_GOVERNOR", (d.object(forKey: "loadGovernor2") as? Bool ?? false) ? "1" : "0", 1)
         setenv("MAFIA2RE_SKIP_LOGOS", (d.object(forKey: "skipLogos") as? Bool ?? true) ? "1" : "0", 1)
         setenv("MAFIA2RE_FPS_STABLE", (d.object(forKey: "fpsStable") as? Bool ?? true) ? "1" : "0", 1)
         setenv("MAFIA2RE_RADAR_CORNER", (d.object(forKey: "radarCorner") as? Int ?? 1) == 1 ? "1" : "0", 1)

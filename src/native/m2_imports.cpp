@@ -614,7 +614,25 @@ extern "C" void Hook_SetGeometryDetail(Ctx* c) {
 // (50, 125 and 312 m: ~1 100 of ~2 900 draws a frame) every frame. With one GPU a far map is redrawn only when the
 // camera has moved a tenth of the map's range from where it was drawn; objects that appear later are added to it.
 // Setting shadow_cache = 0 gives the old behaviour.
+// The sun's shadow cascades (PSSM): in overcast and evening weather the sun draws up to 6 splits into one shared
+// 1024 map, each split a full pass of the scene's shadow casters (on the phone 500-840 draws a frame in the city, a
+// third of all). The split count is min(the light's own count, renderer+0x17578), set to 8 by the renderer's
+// constructor (0x1798446) and read only where the splits are set up (0x17693d8). Setting shadow_splits (0 = the
+// game's) lowers that cap: fewer, wider splits over the same distance, so shadows near the camera get coarser.
+void ApplyShadowSplits(uint32_t renderer) {
+#if M2_MOBILE
+    static const int cap = native::SettingInt("shadow_splits", 3);
+#else
+    static const int cap = native::SettingInt("shadow_splits", 0);
+#endif
+    if (cap <= 0 || !renderer) return;
+    const uint32_t cur = R32(renderer + 0x17578);
+    if (cur == uint32_t(cap)) return;
+    native::Log("renderer: sun shadow splits cap %u -> %d (setting shadow_splits)", cur, cap);
+    W32(renderer + 0x17578, uint32_t(cap));
+}
 extern "C" void Hook_RendererSetup(Ctx* c) {
+    ApplyShadowSplits(c->ecx);
     static const bool cache = native::SettingInt("shadow_cache", 1) != 0;
     if (!cache) return;
     const uint32_t device = R32(c->ecx + 0xa4);

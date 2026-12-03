@@ -1662,7 +1662,7 @@ std::atomic<int> g_load_level{0};
 int GameStateBits();  // m2_script.cpp
 static void LoadGovernor(int target, bool slept) {
 #if M2_MOBILE
-    static const int on = SettingInt("load_governor", 1);
+    static const int on = SettingInt("load_governor", 0);
 #else
     static const int on = SettingInt("load_governor", 0);
 #endif
