@@ -21,7 +21,10 @@ PRE_HOOKS = {0x5d3f80: "Hook_LuaPcall", 0x5a0e70: "Hook_GameTick", 0x58c070: "Ho
              # the video options' setters (profile load and the options menu): forced values from mafia2re.ini (m2_imports.cpp)
              0xb500a0: "Hook_SetAmbientOcclusion", 0xb500d0: "Hook_SetShadowQuality", 0xb50100: "Hook_SetGeometryDetail",
              0x173db90: "Hook_RendererSetup",
-             0x4eff00: "Hook_LockSetState"}  # door lock state: the lockpick minigame's touch buttons (m2_script.cpp)  # one GPU: the game's shadow map cache stays on (m2_imports.cpp)
+             0x4eff00: "Hook_LockSetState",
+             # LOCKPICK_START / LOCKPICK_END senders of the other locks (cars): lockpick buttons (m2_script.cpp)
+             0x940410: "Hook_LockpickEvtStart", 0x940510: "Hook_LockpickEvtStart",
+             0x940490: "Hook_LockpickEvtEnd", 0x940580: "Hook_LockpickEvtEnd"}  # door lock state: the lockpick minigame's touch buttons (m2_script.cpp)  # one GPU: the game's shadow map cache stays on (m2_imports.cpp)
 # Host versions that can be switched off at run time (the recompiled original stays): m2_octree.h
 GATE_HOOKS = {0x66feb0: "Gate_OctreeQuery"}
 # The CRT's x87 math error handling (_87except/_ctrlfp, 0xe84b00-0xe8d900) jumps through descriptor tables in .data

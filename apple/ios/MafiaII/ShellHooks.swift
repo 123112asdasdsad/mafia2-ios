@@ -203,7 +203,6 @@ final class LauncherController: UIViewController {
         chips(gfx, "Разрешение", key: "resolution", ["540p", "720p", "1080p"], def: 0) { [weak self] in self?.updateHints(animated: true) }
         hintLabel(gfx, resHint)
         toggle(gfx, "Быстрые тени", sub: "Меньше нагрузка на видеокарту, края теней грубее", key: "fastShadows", def: false)
-        toggle(gfx, "Убавлять трафик и дальность", sub: "При нехватке кадров. Почти не помогает", key: "loadGovernor2", def: false)
 
         let scr = page()
         chips(scr, "Кадр", key: "screenMode", ["Широкий", "16:9 с полями", "Растянуть"], def: 0)
@@ -469,7 +468,7 @@ final class LauncherController: UIViewController {
         let limits = [res == 2 ? "40" : "60", "30", "40", "60", "0"]
         setenv("MAFIA2RE_FPS_LIMIT", limits[min(4, max(0, d.object(forKey: "fpsLimit5") as? Int ?? 0))], 1)
         if d.bool(forKey: "fastShadows") { setenv("DXVK_APPLE_SHADOW_FILTERED", "1", 1) }
-        setenv("MAFIA2RE_LOAD_GOVERNOR", (d.object(forKey: "loadGovernor2") as? Bool ?? false) ? "1" : "0", 1)
+        setenv("MAFIA2RE_LOAD_GOVERNOR", "0", 1)  // lowered traffic/LOD/cloth without raising the frame rate (1.2 log)
         setenv("MAFIA2RE_SKIP_LOGOS", (d.object(forKey: "skipLogos") as? Bool ?? true) ? "1" : "0", 1)
         setenv("MAFIA2RE_FPS_STABLE", (d.object(forKey: "fpsStable") as? Bool ?? true) ? "1" : "0", 1)
         setenv("MAFIA2RE_RADAR_CORNER", (d.object(forKey: "radarCorner") as? Int ?? 1) == 1 ? "1" : "0", 1)

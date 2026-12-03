@@ -1,3 +1,4 @@
+#include <utility>
 // Host-side Lua: runs a chunk inside the game's own Lua state. The chunk runs from the main thread's game tick, where no
 // Lua is on the stack; the state comes from the first lua_pcall. A chunk arrives as the file
 // lua_cmd.lua in the working folder and its result (or error) goes to lua_out.txt. Base for the multiplayer layer.
@@ -360,12 +361,13 @@ static void ApplyRadarCorner(Ctx* c) {
     Log("radar: moved to the top left corner: (%.3f, %.3f) -> (%.3f, %.3f), size %.3f x %.3f", x, y, nx, ny, w, h);
 }
 
-// The speedometer (hud + 0x50, root widget at +0x30, the same widget class as the radar's root) sits at the game's
-// bottom-right place too. With the radar in the top left it goes next to it: to the radar's right, centred on the
-// radar's height. Its position is the game's to animate (0x8929f0 slides it in and out from the HUD layout's
-// bottom-right anchor, layout + 0xc4, shared with the radar), so the root's pivot (+0x3c / +0x40, in widget sizes)
-// is changed instead: at its resting point the widget is then drawn next to the radar, and the game's own slides
-// keep working, offset by the same amount.
+// The speedometer (hud + 0x50, root widget at +0x30) rests at the HUD layout's bottom-right anchor (layout =
+// speedometer + 4, anchor +0xc4 / +0xc8, shared with the radar and three more HUD parts) and wobbles around it: the
+// root's move animation (start +0x68/+0x6c, target +0x70/+0x74, running while +0x184 has bit 2) is restarted by
+// the game every few frames. With the radar in the top left the speedometer goes to the radar's right, bottoms
+// aligned: every frame its position and the animation's start and target are shifted by the distance from the
+// anchor to the new place, when they are still on the game's side of the screen; the wobble stays. Only while the
+// speedometer is shown (+0x156). (1.2.2 changed the root's pivot instead, which drew it under the radar.)
 static void ApplySpeedometerPlace(Ctx* c) {
     static const int corner = SettingInt("radar_corner", 0);
     if (corner != 1) return;
@@ -374,24 +376,45 @@ static void ApplySpeedometerPlace(Ctx* c) {
     const uint32_t sp = R32(hud + 0x50);
     const uint32_t radar = HudPart(0x58, kHudRadarVtbl);
     if (!GuestPtrOk(sp) || !radar) return;
-    const uint32_t root = R32(sp + 0x30), layout = R32(sp + 4), rroot = R32(radar + 0xa0);
+    const uint32_t root = R32(sp + 0x30), rroot = R32(radar + 0xa0), layout = R32(sp + 4);
     if (!GuestPtrOk(root) || R32(root) != kHudWidgetVtbl || !GuestPtrOk(rroot) || R32(rroot) != kHudWidgetVtbl || !GuestPtrOk(layout)) return;
-    const float px = RF32(root + 0x3c), py = RF32(root + 0x40);
-    if (!(px > 0.5f && px < 1.5f && py > 0.5f && py < 1.5f)) return;  // already moved (the new pivot is far outside 0..1)
-    const float ax = RF32(layout + 0xc4), ay = RF32(layout + 0xc8);  // where the game rests it (seen: 0.925, 0.925)
-    if (!(ax > 0.5f && ax <= 1.0f && ay > 0.5f && ay <= 1.0f)) return;
+    if (!R8(root + 0x156)) {
+        // hiding: the game slides it from its place to off the bottom right; from next to the radar that slide
+        // would cross the screen, so it goes to the slide's end at once
+        if ((R32(root + 0x184) & 2u) && RF32(root + 0x10) < 0.5f && RF32(root + 0x70) > 0.5f) {
+            WF32(root + 0x10, RF32(root + 0x70));
+            WF32(root + 0x14, RF32(root + 0x74));
+            WF32(root + 0x68, RF32(root + 0x70));
+            WF32(root + 0x6c, RF32(root + 0x74));
+            W32(root + 0x180, R32(root + 0x180) | 1u);
+            GuestCallFrom(c, 0x841380u, {}, root);
+        }
+        return;
+    }
     const float rx = RF32(rroot + 0x10), ry = RF32(rroot + 0x14);
     if (!(rx < 0.5f && ry < 0.5f)) return;  // the radar is not in the top left yet
+    const float ax = RF32(layout + 0xc4), ay = RF32(layout + 0xc8);
+    if (!(ax > 0.5f && ax <= 1.0f && ay > 0.5f && ay <= 1.0f)) return;
     const float rw = RF32(rroot + 0x18), rh = RF32(rroot + 0x1c), rpx = RF32(rroot + 0x3c), rpy = RF32(rroot + 0x40);
-    const float w = RF32(root + 0x18), h = RF32(root + 0x1c);
+    const float w = RF32(root + 0x18), h = RF32(root + 0x1c), px = RF32(root + 0x3c), py = RF32(root + 0x40);
     if (!(w > 0.01f && w < 0.5f && h > 0.01f && h < 0.5f && rw > 0.01f && rw < 0.6f && rh > 0.01f && rh < 0.6f)) return;
-    const float left = rx - rpx * rw + rw + 0.008f, top = ry - rpy * rh + (rh - h) / 2;
-    const float npx = (ax - left) / w, npy = (ay - top) / h;
-    WF32(root + 0x3c, npx);
-    WF32(root + 0x40, npy);
-    W32(root + 0x180, R32(root + 0x180) | 1u);
-    GuestCallFrom(c, 0x841380u, {}, root);  // the render node, as for the radar
-    Log("speedometer: drawn next to the radar: pivot (%.3f, %.3f) -> (%.3f, %.3f), left/top %.3f %.3f, size %.3f x %.3f", px, py, npx, npy, left, top, w, h);
+    if (!(px > -0.5f && px < 1.5f && py > -0.5f && py < 1.5f)) return;
+    const float left = rx - rpx * rw + rw + 0.006f, bottom = ry - rpy * rh + rh - 0.004f;
+    const float dx = left + px * w - ax, dy = bottom - h + py * h - ay;  // anchor -> new place
+    const float half = 0.5f;
+    if (R32(root + 0x184) & 2u) {
+        if (RF32(root + 0x70) > half) { WF32(root + 0x70, RF32(root + 0x70) + dx); WF32(root + 0x74, RF32(root + 0x74) + dy); }
+        if (RF32(root + 0x68) > half) { WF32(root + 0x68, RF32(root + 0x68) + dx); WF32(root + 0x6c, RF32(root + 0x6c) + dy); }
+    }
+    const float x = RF32(root + 0x10), y = RF32(root + 0x14);
+    if (x > half) {
+        WF32(root + 0x10, x + dx);
+        WF32(root + 0x14, y + dy);
+        W32(root + 0x180, R32(root + 0x180) | 1u);
+        GuestCallFrom(c, 0x841380u, {}, root);
+        static int n = 0;
+        if (n++ < 3) Log("speedometer: moved next to the radar: (%.3f, %.3f) -> (%.3f, %.3f), size %.3f x %.3f", x, y, x + dx, y + dy, w, h);
+    }
 }
 
 // The main thread's game tick: no Lua on the stack here, so a chunk can run on the main state.
@@ -401,6 +424,7 @@ extern "C" void Hook_GameTick(Ctx* c) {
     if (!t_inside) {
         t_inside = true;
         ApplyLodScale(c);
+        ApplySpeedometerPlace(c);  // every frame: the game restarts its wobble every few frames
         t_inside = false;
     }
     if (frame < g_next_check || t_inside) return;
@@ -410,7 +434,6 @@ extern "C" void Hook_GameTick(Ctx* c) {
     ReadShopMenu();
     t_inside = true;
     ApplyRadarCorner(c);
-    ApplySpeedometerPlace(c);
     t_inside = false;
     // The game runs several Lua states from this thread in turn. Each main thread seen is a candidate once it has
     // existed ~10 s; the one whose chunk finds a player is used from then on, while it stays alive.
@@ -537,9 +560,16 @@ void InstallWideView() {
 // replaces indirect calls only and never fired: no lockpick buttons in 1.1.2-1.2.1).
 std::atomic<uint32_t> g_lockpick_comp{0};
 
+// Other locks (cars) go through their own code but raise the same script events, LOCKPICK_START (0xd001f) and
+// LOCKPICK_END (0xd0020): the senders 0x940410 / 0x940510 (start) and 0x940490 / 0x940580 (end) are entry hooks
+// too (they send only when [this + 0x10] is set). The flag ends with the END event, or after 3 minutes as a guard.
+std::atomic<uint64_t> g_lockpick_evt_until{0};  // frame number until which the event flag holds (0: off)
+
 int LockpickBits() {  // 65536 while the player picks a lock
     const uint32_t comp = g_lockpick_comp.load(std::memory_order_relaxed);
-    return comp && GuestPtrOk(comp) && R32(comp + 8) == 4 ? 65536 : 0;
+    if (comp && GuestPtrOk(comp) && R32(comp + 8) == 4) return 65536;
+    const uint64_t until = g_lockpick_evt_until.load(std::memory_order_relaxed);
+    return until && g_frames.load(std::memory_order_relaxed) < until ? 65536 : 0;
 }
 }  // namespace native
 
@@ -554,4 +584,16 @@ extern "C" void Hook_LockSetState(Ctx* c) {
         native::g_lockpick_comp.store(0, std::memory_order_relaxed);
         native::Log("lockpick: lock %08x left the minigame (state %u)", comp, st);
     }
+}
+
+// LOCKPICK_START / LOCKPICK_END senders of the other locks (cars).
+extern "C" void Hook_LockpickEvtStart(Ctx* c) {
+    if (!R8(c->ecx + 0x10)) return;
+    native::g_lockpick_evt_until.store(native::g_frames.load(std::memory_order_relaxed) + 60 * 180, std::memory_order_relaxed);
+    native::Log("lockpick: LOCKPICK_START event (sender %08x)", c->ecx);
+}
+extern "C" void Hook_LockpickEvtEnd(Ctx* c) {
+    if (!R8(c->ecx + 0x10)) return;
+    native::g_lockpick_evt_until.store(0, std::memory_order_relaxed);
+    native::Log("lockpick: LOCKPICK_END event (sender %08x)", c->ecx);
 }
