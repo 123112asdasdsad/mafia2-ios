@@ -360,6 +360,40 @@ static void ApplyRadarCorner(Ctx* c) {
     Log("radar: moved to the top left corner: (%.3f, %.3f) -> (%.3f, %.3f), size %.3f x %.3f", x, y, nx, ny, w, h);
 }
 
+// The speedometer (hud + 0x50, root widget at +0x30, the same widget class as the radar's root) sits at the game's
+// bottom-right place too. With the radar in the top left it goes next to it: to the radar's right, centred on the
+// radar's height. Its position is the game's to animate (0x8929f0 slides it in and out from the HUD layout's
+// bottom-right anchor, layout + 0xc4, shared with the radar), so the root's pivot (+0x3c / +0x40, in widget sizes)
+// is changed instead: at its resting point the widget is then drawn next to the radar, and the game's own slides
+// keep working, offset by the same amount.
+static void ApplySpeedometerPlace(Ctx* c) {
+    static const int corner = SettingInt("radar_corner", 0);
+    if (corner != 1) return;
+    const uint32_t hud = R32(kHudGlobal);
+    if (!GuestPtrOk(hud)) return;
+    const uint32_t sp = R32(hud + 0x50);
+    const uint32_t radar = HudPart(0x58, kHudRadarVtbl);
+    if (!GuestPtrOk(sp) || !radar) return;
+    const uint32_t root = R32(sp + 0x30), layout = R32(sp + 4), rroot = R32(radar + 0xa0);
+    if (!GuestPtrOk(root) || R32(root) != kHudWidgetVtbl || !GuestPtrOk(rroot) || R32(rroot) != kHudWidgetVtbl || !GuestPtrOk(layout)) return;
+    const float px = RF32(root + 0x3c), py = RF32(root + 0x40);
+    if (!(px > 0.5f && px < 1.5f && py > 0.5f && py < 1.5f)) return;  // already moved (the new pivot is far outside 0..1)
+    const float ax = RF32(layout + 0xc4), ay = RF32(layout + 0xc8);  // where the game rests it (seen: 0.925, 0.925)
+    if (!(ax > 0.5f && ax <= 1.0f && ay > 0.5f && ay <= 1.0f)) return;
+    const float rx = RF32(rroot + 0x10), ry = RF32(rroot + 0x14);
+    if (!(rx < 0.5f && ry < 0.5f)) return;  // the radar is not in the top left yet
+    const float rw = RF32(rroot + 0x18), rh = RF32(rroot + 0x1c), rpx = RF32(rroot + 0x3c), rpy = RF32(rroot + 0x40);
+    const float w = RF32(root + 0x18), h = RF32(root + 0x1c);
+    if (!(w > 0.01f && w < 0.5f && h > 0.01f && h < 0.5f && rw > 0.01f && rw < 0.6f && rh > 0.01f && rh < 0.6f)) return;
+    const float left = rx - rpx * rw + rw + 0.008f, top = ry - rpy * rh + (rh - h) / 2;
+    const float npx = (ax - left) / w, npy = (ay - top) / h;
+    WF32(root + 0x3c, npx);
+    WF32(root + 0x40, npy);
+    W32(root + 0x180, R32(root + 0x180) | 1u);
+    GuestCallFrom(c, 0x841380u, {}, root);  // the render node, as for the radar
+    Log("speedometer: drawn next to the radar: pivot (%.3f, %.3f) -> (%.3f, %.3f), left/top %.3f %.3f, size %.3f x %.3f", px, py, npx, npy, left, top, w, h);
+}
+
 // The main thread's game tick: no Lua on the stack here, so a chunk can run on the main state.
 extern "C" void Hook_GameTick(Ctx* c) {
     t_tick_thread = true;
@@ -376,6 +410,7 @@ extern "C" void Hook_GameTick(Ctx* c) {
     ReadShopMenu();
     t_inside = true;
     ApplyRadarCorner(c);
+    ApplySpeedometerPlace(c);
     t_inside = false;
     // The game runs several Lua states from this thread in turn. Each main thread seen is a candidate once it has
     // existed ~10 s; the one whose chunk finds a player is used from then on, while it stays alive.
@@ -497,33 +532,26 @@ void InstallWideView() {
 // ---- lockpicking: a door's lock component (door + 0x2f4) keeps its state at +8; 4 is "being picked" (the Lua
 // binding door:IsLockpicking, 0xd76380 -> 0x44a390, tests exactly that). Every change goes through the setter
 // 0x4eff00 (thiscall, the new state on the stack; door:StartLockpick reaches it through 0x4effe0 with 4). The pin
-// minigame on screen is played with W / S, E fixes the pin, Backspace gives up.
+// minigame on screen is played with W / S, E fixes the pin, Backspace gives up. All its callers call it directly,
+// so it is an entry hook of the recompiled code (tools/recomp/game.py PRE_HOOKS), not a RecompOverride (that one
+// replaces indirect calls only and never fired: no lockpick buttons in 1.1.2-1.2.1).
 std::atomic<uint32_t> g_lockpick_comp{0};
-namespace {
-constexpr uint32_t kLockSetState = 0x4eff00;
-RecompFn g_lock_set_state = nullptr;
-
-void LockSetState(Ctx* c) {
-    const uint32_t comp = c->ecx, st = R32(c->esp + 4);
-    g_lock_set_state(c);
-    const uint32_t cur = g_lockpick_comp.load(std::memory_order_relaxed);
-    if (st == 4) {
-        g_lockpick_comp.store(comp, std::memory_order_relaxed);
-        Log("lockpick: started on lock %08x", comp);
-    } else if (cur == comp) {
-        g_lockpick_comp.store(0, std::memory_order_relaxed);
-        Log("lockpick: lock %08x left the minigame (state %u)", comp, st);
-    }
-}
-}  // namespace
 
 int LockpickBits() {  // 65536 while the player picks a lock
     const uint32_t comp = g_lockpick_comp.load(std::memory_order_relaxed);
     return comp && GuestPtrOk(comp) && R32(comp + 8) == 4 ? 65536 : 0;
 }
-
-void InstallLockpickWatch() {
-    g_lock_set_state = RecompOverride(kLockSetState, LockSetState);
-    if (!g_lock_set_state) Log("lockpick: 0x%08x is not a recompiled function; no lockpick buttons", kLockSetState);
-}
 }  // namespace native
+
+// Entry of the lock state setter 0x4eff00: the state is not written yet, LockpickBits reads it later.
+extern "C" void Hook_LockSetState(Ctx* c) {
+    const uint32_t comp = c->ecx, st = R32(c->esp + 4);
+    const uint32_t cur = native::g_lockpick_comp.load(std::memory_order_relaxed);
+    if (st == 4) {
+        native::g_lockpick_comp.store(comp, std::memory_order_relaxed);
+        native::Log("lockpick: started on lock %08x", comp);
+    } else if (cur == comp) {
+        native::g_lockpick_comp.store(0, std::memory_order_relaxed);
+        native::Log("lockpick: lock %08x left the minigame (state %u)", comp, st);
+    }
+}
