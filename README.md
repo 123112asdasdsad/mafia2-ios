@@ -1,125 +1,117 @@
-# mafia2-re
+<div align="center">
 
-[Русский](README.ru.md) | English
+<img src="docs/icon.png" width="128" alt="Mafia II for iPhone">
 
-Native Android port of Mafia II (2010). Not an emulator and not Wine: `pc/mafia2.exe` is statically recompiled from
-x86 to C, built for arm64 and run on top of my own Win32/D3D9 layer (SDL2, DXVK). The game's physics is the real
-PhysX 2.8.3 and APEX, recompiled the same way.
+# Mafia II for iPhone
 
-> **The project is at a very early stage.** This is a first test build, not a finished port: expect crashes, graphics
-> glitches, slowdowns and lost progress. Frequent commits and quick fixes, things will break and get rewritten.
+**The 2010 PC game, running natively on iOS. No emulator, no streaming.**
 
-If you like the port, you can support me on Patreon: **[patreon.com/VinTeRuS](https://www.patreon.com/cw/VinTeRuS/membership)**.
+[Русский](README.ru.md) · English
 
-## Status
+![iOS 17+](https://img.shields.io/badge/iOS-17%2B-black?style=flat-square&logo=apple)
+![Version](https://img.shields.io/badge/version-1.2.11-b3261e?style=flat-square)
+![Graphics](https://img.shields.io/badge/graphics-DXVK%20%E2%86%92%20MoltenVK%20%E2%86%92%20Metal-444?style=flat-square)
+![Status](https://img.shields.io/badge/status-beta-d4a017?style=flat-square)
 
-- The whole game runs: intro videos, menus, new game and saves, the story missions, the city, driving, shooting,
-  cutscenes with subtitles, sound and music. The DLC episodes (Jimmy's Vendetta, Betrayal of Jimmy) start too.
-- Touch controls change with the situation (on foot, in a car, in menus) and hide during videos, with gas/brake
-  buttons in a car and optional gyro aiming. Gamepads work (Xbox, PlayStation and other Android pads), and a
-  USB/Bluetooth mouse can turn the camera freely ("Mouse capture").
-- Settings (gear button): resolution, texture quality, FPS limit, game graphics preset, battery saver, button size
-  and opacity, button labels, vibration, camera speed, invert Y, aim hold/toggle, gyro aim, screen 16:9 or stretched,
-  cloth physics, mouse capture, interface language, game language (English by default
-  when the English text and speech, an English install's `pc/sds_en`, are there; Russian otherwise), voice (English speech with Russian text: the
-  fan pack's `sds_ru` copied as `pc/sds_ru_en`). The DLC episodes keep the language of their own files.
-- Developed on a Pixel 6 (Mali-G78); players run it on many Adreno and Mali phones. On Adreno the bundled Turnip
-  driver (Mesa) is used; old Mali drivers (1.3.219, e.g. Mali-G57/G68/G715) get workarounds for their texture bugs.
-- Needs Vulkan 1.3: Mali GPUs whose driver only has Vulkan 1.1 can't run it.
-- Known problems: heavy scenes (the city at night, big fights) drop frames; rare 1-2 s freezes on some Mali phones;
-  no multiplayer yet.
+<img src="docs/screenshots/ios-launcher.jpg" width="860" alt="The launcher">
 
-## Performance and weak phones
+</div>
 
-This is a 2010 PC game that was never made for phones, and the port runs it without the original source code: every
-x86 instruction of a 22 MB exe is translated to C, D3D9 goes through DXVK to Vulkan, PhysX and APEX run recompiled
-on the CPU. The game issues 3 000-5 000 draw calls a frame and simulates a whole city on 2-3 CPU cores; on a phone
-both the CPU and the GPU are at their limit.
+---
 
-- On a Pixel 6 the game's built-in benchmark gives about 35 fps on average, with drops to 15-20 fps in heavy scenes.
-  After 10-15 minutes the phone heats up and gets ~20% slower.
-- **On weaker phones the game may run badly or not start at all.** Roughly: a phone slower than a Pixel 6 (older or
-  mid-range chips, less than 8 GB of RAM) will likely be unplayable, and devices with 4-6 GB of RAM may crash from
-  running out of memory. Lower the resolution, textures and the game graphics preset in the settings first.
-- Other GPUs (PowerVR, Xclipse) are untested and may show bugs no one has seen yet. Reports with the phone model and
-  the logs are welcome.
+## What this is
 
-### Options in `mafia2re.ini`
+`pc/mafia2.exe` from **your own copy** of Mafia II is statically recompiled from x86 to C and built for arm64. It runs on a
+native Win32 / Direct3D 9 layer: Direct3D 9 goes through DXVK, MoltenVK and Metal, and the physics are the game's own
+PhysX 2.8.3 and APEX. The result is a regular iPhone app.
 
-Most settings are in the gear menu. A few more go into `Android/data/com.mafia2re.game/files/mafia2re.ini`:
+No game files come with the app. You copy your own game in, and the launcher even plays the game's menu
+background and title theme straight from your files.
 
-- `vulkan_driver = system`: on Adreno, the phone's own Vulkan driver instead of the bundled Turnip.
-- `turnip_debug = 0`: Adreno 8xx back to Turnip's faster GMEM mode (may show broken graphics on some 8xx);
-  `turnip_debug = noubwc`: if screen recordings or screenshots show garbage.
-- `city_density = N`: ambient cars around the player in percent (default by the graphics preset: 50/75/100).
-- `dxvk_config = dxvk.numCompilerThreads = 4`: fewer shader compiler threads.
+## iOS port highlights
+
+| | |
+|---|---|
+| 🎬 **Launcher in the game's own style** | Ink-stroke titles, serif menus, options tables with ◄ value ►, the original menu video and theme music. Smooth motion throughout. |
+| 🕹 **Touch controls that follow the game** | A floating stick, a camera trackpad, and context buttons that appear only when the game offers them (Action, Enter car, Break, Climb). Separate sets for on foot, fists, car, menus, shops and lockpicking. |
+| 🗺 **Map gestures** | Drag to pan, pinch to zoom, double-tap to set a marker. |
+| 🔓 **Lockpicking** | Up / down / set buttons for door and car locks. |
+| 📳 **Vibration** | Gamepad-style rumble through Core Haptics: gunfire and car crashes. |
+| 🧭 **Minimap and speedometer** | Moved to the top left, out of your thumbs' way. |
+| ⚡ **Performance** | Fast / Balanced / Beautiful presets, 540p–1080p, a steady 60 fps mode, thermal throttling, capped shadow cascades, and texture memory saving. |
+| 🔊 **Cleaner sound** | Hermite resampling from 44.1 to 48 kHz, and a soft limiter instead of hard clipping. |
+| 🛟 **Robust input** | Lost touches and stuck keys recover by themselves, and menu cursor motion never leaks into the camera. |
+
+<div align="center">
+<img src="docs/screenshots/ios-gameplay-lockpick.jpg" width="49%" alt="Lockpicking a car">
+<img src="docs/screenshots/ios-map.jpg" width="49%" alt="The map">
+<img src="docs/screenshots/ios-settings.jpg" width="49%" alt="Settings">
+<img src="docs/screenshots/ios-news.jpg" width="49%" alt="News">
+</div>
+
+## Requirements
+
+- An iPhone with iOS 17 or later. Developed and tested on an **iPhone 16 Pro Max**.
+- [LiveContainer](https://github.com/khanhduytran0/LiveContainer), or your own signing setup.
+- **Your own copy of Mafia II.** The game files (`pc/`, `edit/`, `physx/`) come from the GOG release.
 
 ## Installing
 
-Android 10+, arm64.
+1. Build the IPA (see below). No prebuilt IPA is published: the app contains code recompiled from the game's
+   executable, so you build it from your own copy.
+2. Open `MafiaII.ipa` in LiveContainer and install it.
+3. Start it. On the first run it asks for the game folder and copies it in from the Files app.
 
-1. Copy your installed game folder (`pc`, `edit`; `pc/jre` and `Redist` aren't needed) to
-   `Internal storage/Android/data/com.mafia2re.game/files/game` or to `Internal storage/Mafia II`.
-2. Next to it, a `physx` folder with `PhysXCore_283.dll` and `NxCooking_283.dll` (PhysX 2.8.3), taken from the
-   PhysX installer the game ships in `Redist` (for example with 7-Zip).
-3. Install the APK and start it.
+When updating from 1.2.8 or earlier (bundle `com.mafia2re.ios`), the game, saves and settings move to the new app
+by themselves on its first start.
 
-The APK has no game files in it: you need your own copy of the game.
+## Building
 
-## Reporting bugs
+On a Mac with Xcode, using the toolchain described in [docs/README-android.md](docs/README-android.md#building-rough):
 
-**Every report must include the logs**, otherwise it can't be fixed. After the problem happens, take these two files
-from `Internal storage/Android/data/com.mafia2re.game/files/` and attach them to the issue:
+```bash
+make -C src/native PLATFORM=ios DXVK="$HOME/mafia2-re-data/src/dxvk" -j10
+```
 
-- `mafia2-native.log` (and `mafia2-native.prev.log` if the game crashed and you restarted it)
-- `app_process64_d3d9.log`
+```bash
+sh apple/make-ipa.sh
+```
 
-Also write your phone model, the port's version, and what you saw (a screenshot helps for graphics problems).
+The IPA lands in `build/MafiaII.ipa`.
 
-## Game version
+## Controls at a glance
 
-GOG Mafia II (the 2010 original, not the Definitive Edition), `pc/mafia2.exe` (sha256 in `re/target.sha256`). Other
-builds won't work.
+| Situation | Left thumb | Right side |
+|---|---|---|
+| On foot | stick (push to the rim to run) | camera, fire, aim, jump/climb, cover, reload; *Action*, *Enter*, *Break* when offered |
+| Fist fight | stick | punch, strong punch, dodge, taunt |
+| Car | stick or ← → buttons | gas, brake, handbrake, exit, horn, look back, radio, view |
+| Map | — | drag, pinch, double-tap marker, Back |
+| Lockpick | W / S | set, cancel |
 
-## What's in the repo
+Every button can be moved in the layout editor (Menu → Edit buttons).
 
-My own code: the Win32/D3D9/DirectSound host (`src/native`), the Android app (`android/`, Java: touch controls and
-settings), build and test scripts (`tools/`) and the recompiler (`third_party/x86recomp`). Hand-written replacements
-for a few hot game functions are checked against the original machine code (`tools/difftest`). No game files and no
-recompiled game code: that code is generated from your own copy of the game at build time.
+## Changelog
 
-## Building (rough)
+The launcher's **News** page lists every update. Recent ones:
 
-Linux, Python 3 with `capstone` and `pefile`, the Android NDK and SDK build-tools, the game installed at
-`~/mafia2-re-data/game`, a Ghidra function list of the exe in `re/decomp/functions.csv`.
+- **1.2.11**: vibration as a full Core Haptics rumble, with a test buzz from the switch.
+- **1.2.10**: rumble on car crashes, cleaner sound, News and About as panels.
+- **1.2.9**: a new icon and identifier (`com.dedsec.mafia2`), with data moved over automatically.
+- **1.2.8**: the new launcher with the game's menu video and theme, settings in tabs, texture memory saving.
+- **1.2.6–1.2.7**: input robustness, the speedometer next to the minimap.
 
-1. `sh tools/regen_main.sh` generates C from the game (settings in `tools/recomp/game.py`); run it twice the first
-   time. `tools/regen_extra.sh` does the same for PhysX and APEX.
-2. `make -C src/native -j4` for a desktop (Linux) build; `tools/run-input.sh` runs it headless with scripted input.
-3. Android dependencies (SDL2, DXVK, a Bink-only FFmpeg) in `~/mafia2-re-data/android-*`, then
-   `make -C src/native -j4 PLATFORM=android` and `android/build-apk.sh` give `build/apk/mafia2.apk`.
+## Credits
 
-`tools/autoplay.sh` plays a scripted scenario on a connected phone (for example the game's built-in benchmark,
-`tools/autoplay/builtin_bench.txt`) and collects the log and screenshots.
-
-## Credits and forks
-
-Port author: **VinTeRuS** (https://github.com/VinTeRuS). If you fork this project, share the port, publish a build
-of it or use its code (the host, the recompiler, the Android app, any part of it), you **must**:
-
-- credit the author of the original port (VinTeRuS) and link this repository: https://github.com/VinTeRuS/mafia2-re,
-  in your README, release notes and in the app's description;
-- say clearly which changes are yours, and not present the port or its parts as your own work;
-- not sell builds or put them behind a paywall;
-- not add game files or code generated from the game to your fork or builds.
-
-DXVK: the Android fork of DXVK (zlib license) shared by my ports, https://github.com/VinTeRuS/dxvk.
-
-Bundled Vulkan drivers for Adreno: Mesa's Turnip (MIT license), and for Adreno 8xx Turnip T30 by Mr_Purple_666
-(https://github.com/MrPurple666/purple-turnip).
+- iOS port, touch controls, launcher, haptics and iPhone work: **dedsec**.
+- Built on **[mafia2-re](https://github.com/VinTeRuS/mafia2-re)**, the Mafia II Android port by **VinTeRuS**: the
+  recompiler, the Win32/D3D9 host and the Android build. The original README is in
+  [docs/README-android.md](docs/README-android.md).
+- [DXVK](https://github.com/doitsujin/dxvk), [MoltenVK](https://github.com/KhronosGroup/MoltenVK),
+  [SDL](https://libsdl.org), [FFmpeg](https://ffmpeg.org) (Bink video).
 
 ## Legal
 
-The repository has no game files and no code generated from them, and the port does not bypass any DRM: you need
-your own bought copy of Mafia II. Mafia II is a trademark of Take-Two Interactive; this project isn't affiliated with
-Take-Two, 2K or Hangar 13.
+This is a fan project, not affiliated with 2K Games, Hangar 13 or Take-Two Interactive. *Mafia* is their trademark.
+The repository contains no game files and nothing derived from the game binary. You need your own legal copy of the
+game.

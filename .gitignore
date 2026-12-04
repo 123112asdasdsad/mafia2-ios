@@ -9,3 +9,7 @@ __pycache__/
 *.sds
 *.bik
 *.sc
+
+# local reverse-engineering output and macOS clutter
+re/decomp-steam/
+.DS_Store
