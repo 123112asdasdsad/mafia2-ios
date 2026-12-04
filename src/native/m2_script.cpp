@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <utility>
 // Host-side Lua: runs a chunk inside the game's own Lua state. The chunk runs from the main thread's game tick, where no
@@ -13,6 +14,7 @@
 #include <string>
 
 #include "guest.h"
+namespace native { void Rumble(int strength, const char* what); }
 
 namespace native {
 extern std::atomic<uint64_t> g_frames;
@@ -49,7 +51,11 @@ local function q(n) local k, f = pcall(function() return p[n] end)
 local ts = "|x=" .. q("InventoryGetSelected") .. "," .. q("IsInCover") .. "," .. q("AreControlsLocked") .. ","
   .. q("GetControlStyleStr") .. "|t=" .. (tok and tostring(t) or "?")
 local ok, o = pcall(p.GetOwner, p)
-if ok and o ~= nil and o ~= p then return "3|" .. tostring(o) .. ts end
+if ok and o ~= nil and o ~= p then
+  local sk, sp = pcall(o.GetSpeedFloat, o)
+  local dk, dm = pcall(o.GetDamage, o)
+  return "3|" .. tostring(o) .. ts .. "|c=" .. (sk and tostring(sp) or "?") .. "," .. (dk and tostring(dm) or "?")
+end
 return "1|" .. tostring(ok) .. ":" .. tostring(o) .. ts)";
 
 // Logged once per run when the player first exists: which methods the wrappers have, to check the state chunk.
@@ -88,7 +94,24 @@ int UpdateState(Ctx* c, uint32_t L, bool publish = true) {
     // The mission clock stands still while the game is paused (pause menu, map, settings): 32 for the touch controls.
     const uint64_t frame = g_frames.load(std::memory_order_relaxed);
     const size_t tpos = out.find("|t=");
-    const std::string clock = tpos == std::string::npos ? std::string() : out.substr(tpos + 3);
+    const size_t cpos = out.find("|c=");
+    const std::string clock = tpos == std::string::npos ? std::string() : out.substr(tpos + 3, cpos == std::string::npos ? std::string::npos : cpos - tpos - 3);
+    // "|c=<speed>,<damage>" in a car: a sudden stop or new damage is a crash, felt on the phone (m2_feel.cpp)
+    {
+        static float s_speed = -1, s_damage = -1;
+        float sp = -1, dm = -1;
+        if (cpos != std::string::npos) sscanf(out.c_str() + cpos + 3, "%f,%f", &sp, &dm);
+        if (sp >= 0 && s_speed >= 0) {
+            const float drop = s_speed - sp;            // km/h lost since the last read (~1/15 s)
+            const float hit = dm > s_damage && s_damage >= 0 ? dm - s_damage : 0;
+            if (drop > 9.0f || hit > 0.5f) {
+                const int strength = int(std::min(1000.0f, 350.0f + drop * 22.0f + hit * 40.0f));
+                native::Rumble(strength, "car crash");
+            }
+        }
+        s_speed = sp;
+        s_damage = dm;
+    }
     static std::string s_clock;
     static uint64_t s_clock_frame = 0;
     if (clock != s_clock) {

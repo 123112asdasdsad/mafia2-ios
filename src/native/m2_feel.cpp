@@ -34,6 +34,9 @@ void QueueRumble(int strength, uint32_t id, const char* what) {
 float AsFloat(uint32_t v) { float f; memcpy(&f, &v, 4); return f; }
 }  // namespace
 
+// Rumble from the host's own events (car crashes read through Lua, m2_script.cpp).
+void Rumble(int strength, const char* what) { QueueRumble(strength, 0, what); }
+
 // The aim assist flag, a few times a second from the game tick (m2_script.cpp).
 void ApplyAutoAim() {
     static const int on = SettingInt("auto_aim", 0);

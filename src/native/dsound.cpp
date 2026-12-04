@@ -120,10 +120,36 @@ void Mix(void*, Uint8* stream, int len) {
         float gl = gain * (pan > 0 ? Gain(-pan) : 1.0f), gr = gain * (pan < 0 ? Gain(pan) : 1.0f);
         uint32_t start = uint32_t(b->pos);
         bool wrapped = false;
+        const uint32_t nframes = b->bytes / frame_bytes;
+        static int s_logged = 0;
+        if (s_logged < 4 && rate != g_out_rate) {
+            ++s_logged;
+            Log("dsound: buffer %u Hz %u-bit x%u resampled to %u Hz (4-point Hermite)", rate, b->bits, b->channels, g_out_rate);
+        }
         for (int i = 0; i < frames; ++i) {
-            uint32_t off = uint32_t(b->pos) / frame_bytes * frame_bytes;
-            out[2 * i] += Sample(*b, off, 0) * gl;
-            out[2 * i + 1] += Sample(*b, off, 1) * gr;
+            // 4-point Hermite between the frames around the cursor (wrapping in a looping buffer). 1.2.x took the
+            // nearest frame: 44.1 kHz output from the game to a 48 kHz device came out gritty, with aliasing.
+            const double fpos = b->pos / frame_bytes;
+            const uint32_t i0 = uint32_t(fpos);
+            const float t = float(fpos - double(i0));
+            auto at = [&](int64_t k) -> uint32_t {
+                if (b->looping) { k %= int64_t(nframes); if (k < 0) k += nframes; }
+                else k = k < 0 ? 0 : k >= int64_t(nframes) ? int64_t(nframes) - 1 : k;
+                return uint32_t(k) * frame_bytes;
+            };
+            for (uint32_t ch = 0; ch < 2; ++ch) {
+                float v;
+                if (t == 0.0f) {
+                    v = Sample(*b, at(i0), ch);
+                } else {
+                    const float xm1 = Sample(*b, at(int64_t(i0) - 1), ch), x0 = Sample(*b, at(i0), ch),
+                                x1 = Sample(*b, at(int64_t(i0) + 1), ch), x2 = Sample(*b, at(int64_t(i0) + 2), ch);
+                    const float c1 = 0.5f * (x1 - xm1), c2 = xm1 - 2.5f * x0 + 2.0f * x1 - 0.5f * x2,
+                                c3 = 0.5f * (x2 - xm1) + 1.5f * (x0 - x1);
+                    v = ((c3 * t + c2) * t + c1) * t + x0;
+                }
+                out[2 * i + ch] += v * (ch ? gr : gl);
+            }
             b->pos += step;
             if (b->pos >= b->bytes) {
                 if (!b->looping) {
@@ -149,7 +175,9 @@ void Mix(void*, Uint8* stream, int len) {
     }
     float peak = 0;
     for (int i = 0; i < 2 * frames; ++i) {
-        out[i] = out[i] > 1.0f ? 1.0f : out[i] < -1.0f ? -1.0f : out[i];
+        // a soft knee above 0.8 instead of a hard clip at 1 (the crackle on gunfire and crashes)
+        const float a = std::fabs(out[i]);
+        if (a > 0.8f) out[i] = std::copysign(0.8f + 0.2f * std::tanh((a - 0.8f) / 0.2f), out[i]);
         peak = std::max(peak, std::fabs(out[i]));
     }
     // Every ~10 s: is anything playing, and how loud (a silent game shows here as buffers playing at peak 0).

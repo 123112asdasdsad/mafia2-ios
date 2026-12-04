@@ -280,6 +280,8 @@ final class LauncherController: UIViewController {
 
     // The port's updates, newest first (shown on the main screen and under НОВОСТИ).
     static let news: [(v: String, ru: [String], en: [String])] = [
+        ("1.2.10", ["Вибрация при авариях: чем сильнее удар, тем сильнее отдача", "Чище звук: плавный пересчёт частоты 44,1 → 48 кГц и мягкий ограничитель вместо обрезки", "«Новости» и «Об игре» панелями"],
+                   ["Vibration on crashes: the harder the hit, the stronger it is", "Cleaner sound: smooth 44.1 → 48 kHz resampling and a soft limiter instead of clipping", "News and About as panels"]),
         ("1.2.9", ["Новая иконка и своё имя приложения: com.dedsec.mafia2", "Игра, сохранения и настройки сами переезжают из прежнего приложения"],
                   ["A new icon and the app's own identifier: com.dedsec.mafia2", "The game, saves and settings move over from the previous app by themselves"]),
         ("1.2.8", ["Вибрация как у геймпада: выстрелы, удары, аварии", "Новый лаунчер в стиле меню игры: фон и музыка из вашей копии", "Новости и настройки с вкладками"],
@@ -446,50 +448,69 @@ final class LauncherController: UIViewController {
                      "Save: textures of 1024 pixels and up one level smaller. At 540p and 720p it hardly shows, and it takes much less memory"))
         toggle(gfx, ("Быстрые тени", "Fast shadows"), sub: ("Меньше нагрузка на видеокарту, края теней грубее", "Less GPU load, rougher shadow edges"), key: "fastShadows", def: false)
 
+        // news: a panel per update, two to a row
         let nw = page()
-        let list = UILabel()
-        list.numberOfLines = 0
-        bind { [unowned self] in
-            let s = NSMutableAttributedString()
-            for (k, n) in Self.news.enumerated() {
-                s.append(NSAttributedString(string: (k == 0 ? "" : "\n") + t("Версия ", "Version ") + n.v + "\n", attributes: [.font: Self.serif(20), .foregroundColor: Self.ink]))
-                for line in (en ? n.en : n.ru) {
-                    s.append(NSAttributedString(string: "▪︎  " + line + "\n", attributes: [.font: Self.table(15), .foregroundColor: Self.ink, .paragraphStyle: Self.listStyle]))
-                }
+        stackOf(nw).spacing = 12
+        var row: UIStackView?
+        for (k, n) in Self.news.enumerated() {
+            let card = PanelCard()
+            bind { [unowned self, unowned card] in
+                card.set(title: t("ВЕРСИЯ ", "VERSION ") + n.v, tag: k == 0 ? t("НОВОЕ", "NEW") : nil, lines: en ? n.en : n.ru)
             }
-            list.attributedText = s
+            if k % 2 == 0 { row = Self.cardRow(); stackOf(nw).addArrangedSubview(row!) }
+            row?.addArrangedSubview(card)
         }
-        stackOf(nw).addArrangedSubview(list)
+        if Self.news.count % 2 == 1 { row?.addArrangedSubview(UIView()) }
 
+        // about: four panels
         let ab = page()
-        let text = UILabel()
-        text.numberOfLines = 0
-        text.font = Self.table(16)
-        text.textColor = Self.ink
+        stackOf(ab).spacing = 12
+        let game = PanelCard(), port = PanelCard(), system = PanelCard(), base = PanelCard()
         bind { [unowned self] in
-            text.text = t("Mafia II на iPhone: оригинальный код игры перекомпилирован из вашей копии GOG, графика идёт через DXVK, MoltenVK и Metal.\n\nНужна ваша собственная копия игры. Файлы игры в приложение не входят.",
-                          "Mafia II on the iPhone: the game's original code recompiled from your GOG copy, graphics through DXVK, MoltenVK and Metal.\n\nYour own copy of the game is needed. No game files come with the app.")
+            game.set(title: t("ОБ ИГРЕ", "THE GAME"), tag: nil, lines: [
+                t("Mafia II на iPhone: оригинальный код игры перекомпилирован из вашей копии GOG", "Mafia II on the iPhone: the game's original code recompiled from your GOG copy"),
+                t("Графика: DXVK → MoltenVK → Metal", "Graphics: DXVK → MoltenVK → Metal"),
+                t("Нужна ваша копия игры, файлы игры в приложение не входят", "Your own copy of the game is needed, no game files come with the app")])
+            port.set(title: t("iOS-ПОРТ: DEDSEC", "iOS PORT: DEDSEC"), tag: nil, lines: [
+                t("Сенсорное управление и жесты карты", "Touch controls and map gestures"),
+                t("Лаунчер, вибрация, мини-карта и спидометр", "Launcher, vibration, minimap and speedometer"),
+                t("Оптимизация под iPhone: тени, текстуры, звук", "iPhone optimisation: shadows, textures, sound")])
+            system.set(title: t("СИСТЕМА", "SYSTEM"), tag: nil, lines: systemLines())
+            base.set(title: t("ОСНОВА", "BASED ON"), tag: nil, lines: ["mafia2-re — Mafia II Android port by VinTeRuS"])
         }
-        stackOf(ab).addArrangedSubview(text)
-        let author = UILabel()
-        author.numberOfLines = 0
-        bind { [unowned self] in
-            let s = NSMutableAttributedString(string: t("iOS-порт: dedsec\n", "iOS port: dedsec\n"), attributes: [.font: Self.serif(22), .foregroundColor: Self.ink])
-            s.append(NSAttributedString(string: t("Сенсорное управление, лаунчер, вибрация, автоприцел, мини-карта и спидометр, оптимизация под iPhone.",
-                                                  "Touch controls, launcher, vibration, auto-aim, minimap and speedometer, iPhone optimisation."),
-                                        attributes: [.font: Self.table(15), .foregroundColor: Self.ink]))
-            author.attributedText = s
-        }
-        stackOf(ab).addArrangedSubview(author)
-        // the base the iOS port is built on, credited as its author asks
-        let credit = UILabel()
-        credit.numberOfLines = 0
-        credit.font = Self.table(12)
-        credit.textColor = Self.dim
-        bind { [unowned self] in credit.text = t("Основано на mafia2-re — Mafia II Android port by VinTeRuS", "Based on mafia2-re — Mafia II Android port by VinTeRuS") }
-        stackOf(ab).addArrangedSubview(credit)
+        let r1 = Self.cardRow(), r2 = Self.cardRow()
+        r1.addArrangedSubview(game); r1.addArrangedSubview(port)
+        r2.addArrangedSubview(system); r2.addArrangedSubview(base)
+        stackOf(ab).addArrangedSubview(r1)
+        stackOf(ab).addArrangedSubview(r2)
         rowsByPage = pages.map { p in stackOf(p).arrangedSubviews.compactMap { $0 as? OptionRow } }
         for p in pages { p.isHidden = true }
+    }
+
+    private static func cardRow() -> UIStackView {
+        let r = UIStackView()
+        r.axis = .horizontal
+        r.distribution = .fillEqually
+        r.alignment = .fill
+        r.spacing = 12
+        return r
+    }
+
+    // the phone and the game files, for the SYSTEM panel
+    private func systemLines() -> [String] {
+        var u = utsname()
+        uname(&u)
+        let model = withUnsafeBytes(of: &u.machine) { String(cString: $0.bindMemory(to: CChar.self).baseAddress!) }
+        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let hasGame = FileManager.default.fileExists(atPath: docs.appendingPathComponent("game/pc/mafia2.exe").path)
+        let free = (try? docs.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? 0
+        let ram = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824
+        return [
+            "\(model) • iOS \(UIDevice.current.systemVersion) • \(t("версия", "version")) \(v)",
+            String(format: t("Память %.0f ГБ, свободно на диске %.1f ГБ", "Memory %.0f GB, %.1f GB free on disk"), ram, Double(free) / 1_073_741_824),
+            hasGame ? t("Файлы игры найдены", "Game files found") : t("Файлы игры не найдены", "Game files not found"),
+        ]
     }
 
     private func setTab(_ n: (String, String)) {
@@ -1004,6 +1025,68 @@ final class MenuVideoView: UIView {
             if let hd { m2_menu_video_close(hd) }
             buf?.deallocate()
         }
+    }
+}
+
+/// A panel of the launcher's news and about pages: a dark plate with a thin worn edge, a header strip with the title
+/// (and a tag such as NEW), the lines as a list. In the spirit of the panels of old PC shooters' menus.
+final class PanelCard: UIView {
+    private let header = UIView()
+    private let title = UILabel()
+    private let badge = UILabel()
+    private let body = UILabel()
+    private let accent = UIView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = UIColor(red: 0.07, green: 0.07, blue: 0.075, alpha: 0.88)
+        layer.borderColor = UIColor(white: 0.85, alpha: 0.22).cgColor
+        layer.borderWidth = 1
+        header.backgroundColor = UIColor(white: 0, alpha: 0.55)
+        accent.backgroundColor = UIColor(red: 0.78, green: 0.16, blue: 0.12, alpha: 1)
+        title.font = LauncherController.serif(17)
+        title.textColor = LauncherController.ink
+        badge.font = LauncherController.table(11, .bold)
+        badge.textColor = .black
+        badge.backgroundColor = LauncherController.ink
+        badge.textAlignment = .center
+        body.numberOfLines = 0
+        for v in [header, accent, title, badge, body] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            header.leadingAnchor.constraint(equalTo: leadingAnchor), header.trailingAnchor.constraint(equalTo: trailingAnchor),
+            header.topAnchor.constraint(equalTo: topAnchor), header.heightAnchor.constraint(equalToConstant: 34),
+            accent.leadingAnchor.constraint(equalTo: leadingAnchor), accent.topAnchor.constraint(equalTo: topAnchor),
+            accent.widthAnchor.constraint(equalToConstant: 3), accent.heightAnchor.constraint(equalToConstant: 34),
+            title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            title.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            badge.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            badge.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            badge.heightAnchor.constraint(equalToConstant: 18),
+            badge.widthAnchor.constraint(equalTo: badge.widthAnchor),
+            body.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            body.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            body.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 10),
+            body.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -12),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func set(title t: String, tag g: String?, lines: [String]) {
+        title.attributedText = NSAttributedString(string: t, attributes: [.kern: 1.2, .font: LauncherController.serif(17), .foregroundColor: LauncherController.ink])
+        badge.text = g.map { "  \($0)  " }
+        badge.isHidden = g == nil
+        let p = NSMutableParagraphStyle()
+        p.paragraphSpacing = 5
+        p.headIndent = 16
+        let s = NSMutableAttributedString()
+        for (k, l) in lines.enumerated() {
+            s.append(NSAttributedString(string: (k == 0 ? "" : "\n") + "▪︎  " + l,
+                                        attributes: [.font: LauncherController.table(15), .foregroundColor: LauncherController.ink, .paragraphStyle: p]))
+        }
+        body.attributedText = s
     }
 }
 
