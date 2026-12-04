@@ -69,8 +69,7 @@ void StartGame(Ctx* c) {
     const char* game = name ? Str(name) : "";
     Log("mod_cut: start game kind %u mission %u part %u game %s", kind, mission, part, game ? game : "");
     static const bool freeride = SettingInt("mod_cut_freeride", 0) != 0;
-    static const bool any = SettingInt("mod_cut_freeride_any", 0) != 0;  // bench: any chapter start
-    if (freeride && (kind == 0 || kind == 3) && (any ? mission >= 1 && mission <= 15 : mission == 1 && part <= 1)) {
+    if (freeride && (kind == 0 || kind == 3) && mission == 1 && part <= 1) {
         W32(c->esp + 8, 0);  // gamePart0: the cut Free Ride
         Log("mod_cut: New Game -> the cut Free Ride (mission number 0)");
     }
@@ -83,6 +82,31 @@ void InstallModCut() {
     g_start_game = RecompOverride(kStartGame, StartGame);
     Log("mod_cut: on (free ride %d, outfit %s)%s", SettingInt("mod_cut_freeride", 0), Outfit().c_str(),
         g_start_game ? "" : "; the game-start call is not a recompiled function, free ride unavailable");
+}
+
+// Bench research only (setting mod_cut_dump = <text>): every allocated guest block that holds <text> is written to
+// mod_cut_dump_<n>.bin, to read the game's own tables once they are loaded and decrypted (tables.sds is encrypted).
+void DumpBlocksWith(const std::string& text) {
+    int n = 0;
+    for (uint64_t a = 0x10000; a < (1ull << 32) && n < 16;) {
+        uint32_t start = 0, end = 0;
+        const int kind = GuestRegionInfo(uint32_t(a), &start, &end);
+        const uint64_t e = end > start ? end : (1ull << 32);
+        if (kind == 1) {
+            const char* p = Ptr<char>(start);
+            if (memmem(p, size_t(e - start), text.c_str(), text.size() + 1)) {
+                char name[64];
+                snprintf(name, sizeof name, "mod_cut_dump_%d.bin", n++);
+                if (FILE* f = fopen(name, "wb")) {
+                    fwrite(p, 1, size_t(e - start), f);
+                    fclose(f);
+                }
+                Log("mod_cut: dump %s: block %08x-%08x", name, start, uint32_t(e));
+            }
+        }
+        a = e > a ? e : a + 0x1000;
+    }
+    Log("mod_cut: dump done, %d blocks with %s", n, text.c_str());
 }
 
 // From the game tick once the Lua state with the player is known (m2_script.cpp), once per state (a new game or a
@@ -99,14 +123,23 @@ void ModCutTick(Ctx* c, uint32_t L) {
     }
     if (!s_since) s_since = frame;
     std::string out;
-    // The cut Free Ride never tells the engine that loading is over (chapter 1 does: M01Main calls
-    // game.game:LodingFinishedNotify), so its loading screen would stay up for good. Mission number 0 is only ever
-    // the free ride; a save made in it comes back the same way.
+    // The cut Free Ride never ends its loading screen: game part 0 has fadeIn = false and FreerideScript neither calls
+    // game.game:LodingFinishedNotify (chapter 1's M01Main does) nor fades in (TempQuestStarter does that for the
+    // parts with fadeIn = true: SoundFadeIn + hud:FaderFadeIn, 1000 ms). Bench: without the fade-in the picture
+    // stays black with the loading hints while the game runs underneath. Mission number 0 is only ever the free ride;
+    // a save made in it comes back the same way.
     if (s_ride_L != L && frame - s_since > 180) {
         s_ride_L = L;
         uint32_t status = Eval(c, L, "if game.datastore:GetNumber(\"missionNumber\") ~= 0 then return \"story\" end "
-                                     "game.game:LodingFinishedNotify() return \"free ride: loading finished\"", out);
+                                     "game.game:LodingFinishedNotify() game.game:SoundFadeIn(1000) game.hud:FaderFadeIn(1000) "
+                                     "return \"free ride: loading finished, faded in\"", out);
         Log("mod_cut: %u %s", status, out.c_str());
+    }
+    static bool s_dumped = false;
+    if (!s_dumped && frame - s_since > 600) {
+        s_dumped = true;
+        const std::string text = Setting("mod_cut_dump", "");
+        if (!text.empty()) DumpBlocksWith(text);
     }
     static const std::string outfit = Outfit();
     if (outfit.empty() || s_outfit_L == L) return;
