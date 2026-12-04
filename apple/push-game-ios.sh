@@ -7,7 +7,7 @@
 set -eu
 GAME=${1:-$HOME/mafia2-re-data/game}
 DEV=${2:-$(xcrun devicectl list devices 2>/dev/null | awk '/iPhone/ && /available|connected/ {for (i=1;i<=NF;i++) if ($i ~ /^[0-9A-F]{8}-/) print $i}' | head -1)}
-APP=${M2_BUNDLE:-com.mafia2re.ios}
+APP=${M2_BUNDLE:-com.dedsec.mafia2}
 LC=$(xcrun devicectl device info apps --device "$DEV" 2>/dev/null | awk '/com\.kdt\.livecontainer/ {for (i=1;i<=NF;i++) if ($i ~ /^com\.kdt\.livecontainer/) print $i}' | head -1)
 TMP=$(mktemp -d)
 if [ -n "$LC" ]; then

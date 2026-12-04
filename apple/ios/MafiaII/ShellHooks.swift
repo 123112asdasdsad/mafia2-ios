@@ -280,6 +280,8 @@ final class LauncherController: UIViewController {
 
     // The port's updates, newest first (shown on the main screen and under НОВОСТИ).
     static let news: [(v: String, ru: [String], en: [String])] = [
+        ("1.2.9", ["Новая иконка и своё имя приложения: com.dedsec.mafia2", "Игра, сохранения и настройки сами переезжают из прежнего приложения"],
+                  ["A new icon and the app's own identifier: com.dedsec.mafia2", "The game, saves and settings move over from the previous app by themselves"]),
         ("1.2.8", ["Вибрация как у геймпада: выстрелы, удары, аварии", "Новый лаунчер в стиле меню игры: фон и музыка из вашей копии", "Новости и настройки с вкладками"],
                   ["Gamepad-style vibration: shots, hits, crashes", "A new launcher in the game's menu style: background and music from your copy", "News, and settings in tabs"]),
         ("1.2.7", ["Спидометр стоит справа от мини-карты"], ["The speedometer sits right of the minimap"]),
@@ -1498,8 +1500,48 @@ final class LauncherCity: SCNView {
     }
 }
 
+/// 1.2.9 changed the bundle identifier (com.mafia2re.ios -> com.dedsec.mafia2). LiveContainer keeps each app's data in
+/// its own folder (Documents/Data/Application/<UUID>, this app's HOME), so the renamed app starts with an empty one
+/// while the game files, saves and shader caches sit in the old app's. On the first start without a game this moves
+/// them over from the old folder (a rename on the same volume: instant, nothing copied) and takes the old launcher
+/// settings. Nothing happens once the game is here, or when no old folder holds a game.
+func migrateFromOldBundle() {
+    let fm = FileManager.default
+    let home = URL(fileURLWithPath: NSHomeDirectory())
+    let docs = home.appendingPathComponent("Documents")
+    guard !fm.fileExists(atPath: docs.appendingPathComponent("game/pc/mafia2.exe").path) else { return }
+    let parent = home.deletingLastPathComponent()
+    guard let siblings = try? fm.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil) else { return }
+    let candidates = siblings.filter {
+        $0.standardizedFileURL != home.standardizedFileURL &&
+        fm.fileExists(atPath: $0.appendingPathComponent("Documents/game/pc/mafia2.exe").path) &&
+        fm.fileExists(atPath: $0.appendingPathComponent("Library/Preferences/com.mafia2re.ios.plist").path)
+    }
+    guard candidates.count == 1, let old = candidates.first else { return }  // none, or not sure which: leave it
+    var log = "migration from \(old.lastPathComponent) to \(home.lastPathComponent)\n"
+    for sub in ["Documents", "Library/Application Support", "Library/Caches"] {
+        let from = old.appendingPathComponent(sub), to = home.appendingPathComponent(sub)
+        try? fm.createDirectory(at: to, withIntermediateDirectories: true)
+        for item in (try? fm.contentsOfDirectory(at: from, includingPropertiesForKeys: nil)) ?? [] {
+            let dest = to.appendingPathComponent(item.lastPathComponent)
+            if fm.fileExists(atPath: dest.path) { log += "kept \(sub)/\(item.lastPathComponent) (already here)\n"; continue }
+            do { try fm.moveItem(at: item, to: dest); log += "moved \(sub)/\(item.lastPathComponent)\n" }
+            catch { log += "FAILED \(sub)/\(item.lastPathComponent): \(error.localizedDescription)\n" }
+        }
+    }
+    if let old = NSDictionary(contentsOf: old.appendingPathComponent("Library/Preferences/com.mafia2re.ios.plist")) as? [String: Any] {
+        let d = UserDefaults.standard
+        for (k, v) in old where d.object(forKey: k) == nil && !k.hasPrefix("NS") && !k.hasPrefix("Apple") { d.set(v, forKey: k) }
+        log += "settings: \(old.count) keys\n"
+    }
+    try? log.write(to: docs.appendingPathComponent("migration.log"), atomically: true, encoding: .utf8)
+    try? "The game moved to the app com.dedsec.mafia2 (folder \(home.lastPathComponent)).\n"
+        .write(to: old.appendingPathComponent("Documents/MOVED.txt"), atomically: true, encoding: .utf8)
+}
+
 @_cdecl("m2_ios_choose_language")
 public func m2IosChooseLanguage() -> Int32 {
+    migrateFromOldBundle()
     var scene: UIWindowScene?
     for _ in 0..<500 where scene == nil {
         scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first

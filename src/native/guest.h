@@ -78,7 +78,7 @@ void RegisterGuestThread();
 
 RecompFn RecompOverride(uint32_t va, RecompFn fn);  // runtime.cpp: a host function in place of an indirectly called one
 void InstallModCut();                               // m2_mod_cut.cpp: optional mod, setting mod_cut_content
-void ModCutTick(struct Ctx* c, uint32_t L);         // m2_mod_cut.cpp: from the game tick (m2_script.cpp)
+void ModCutTick(Ctx* c, uint32_t L);                // m2_mod_cut.cpp: from the game tick (m2_script.cpp)
 void InstallMapWatch();                             // m2_script.cpp: the map screen is open (state bit)
 void ApplyAutoAim();                                // m2_feel.cpp: the game's AutoAim option (setting auto_aim)
 void InstallWideView();                              // m2_script.cpp: setting wide_view

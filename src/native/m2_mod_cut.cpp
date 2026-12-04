@@ -69,7 +69,8 @@ void StartGame(Ctx* c) {
     const char* game = name ? Str(name) : "";
     Log("mod_cut: start game kind %u mission %u part %u game %s", kind, mission, part, game ? game : "");
     static const bool freeride = SettingInt("mod_cut_freeride", 0) != 0;
-    if (freeride && (kind == 0 || kind == 3) && mission == 1 && part <= 1) {
+    static const bool any = SettingInt("mod_cut_freeride_any", 0) != 0;  // bench: any chapter start
+    if (freeride && (kind == 0 || kind == 3) && (any ? mission >= 1 && mission <= 15 : mission == 1 && part <= 1)) {
         W32(c->esp + 8, 0);  // gamePart0: the cut Free Ride
         Log("mod_cut: New Game -> the cut Free Ride (mission number 0)");
     }
@@ -84,27 +85,42 @@ void InstallModCut() {
         g_start_game ? "" : "; the game-start call is not a recompiled function, free ride unavailable");
 }
 
-// From the game tick once the Lua state with the player is known (m2_script.cpp): the outfit, once per state.
+// From the game tick once the Lua state with the player is known (m2_script.cpp), once per state (a new game or a
+// load makes a new one): the free ride's loading screen, then the outfit.
 void ModCutTick(Ctx* c, uint32_t L) {
     if (!On() || !L) return;
-    static const std::string outfit = Outfit();
-    if (outfit.empty()) return;
-    static uint32_t s_done_L = 0;
+    static uint32_t s_ride_L = 0, s_outfit_L = 0;
     static uint64_t s_since = 0;
-    if (s_done_L == L) return;
-    // On foot, playing, controls free: 1 player, not 2 car, 4 movie, 32 paused, 64 locked.
-    const int st = GameStateBits();
     const uint64_t frame = g_frames.load(std::memory_order_relaxed);
-    if ((st & (1 | 2 | 4 | 32 | 64)) != 1) {
+    const int st = GameStateBits();
+    if (!(st & 1)) {
         s_since = 0;
         return;
     }
     if (!s_since) s_since = frame;
-    if (frame - s_since < 120) return;  // two seconds of steady play after a load or a scene
     std::string out;
+    // The cut Free Ride never tells the engine that loading is over (chapter 1 does: M01Main calls
+    // game.game:LodingFinishedNotify), so its loading screen would stay up for good. Mission number 0 is only ever
+    // the free ride; a save made in it comes back the same way.
+    if (s_ride_L != L && frame - s_since > 180) {
+        s_ride_L = L;
+        uint32_t status = Eval(c, L, "if game.datastore:GetNumber(\"missionNumber\") ~= 0 then return \"story\" end "
+                                     "game.game:LodingFinishedNotify() return \"free ride: loading finished\"", out);
+        Log("mod_cut: %u %s", status, out.c_str());
+    }
+    static const std::string outfit = Outfit();
+    if (outfit.empty() || s_outfit_L == L) return;
+    // On foot, playing, controls free: 1 player, not 2 car, 4 movie, 32 paused, 64 locked; two seconds of it.
+    static uint64_t s_free_since = 0;
+    if ((st & (1 | 2 | 4 | 32 | 64)) != 1) {
+        s_free_since = 0;
+        return;
+    }
+    if (!s_free_since) s_free_since = frame;
+    if (frame - s_free_since < 120) return;
     uint32_t status = Eval(c, L, "local ok, e = pcall(game.game.ChangePlayerModel, game.game, \"" + outfit +
                                      "\", 0) return tostring(ok) .. \" \" .. tostring(e)", out);
     Log("mod_cut: outfit %s: status %u %s", outfit.c_str(), status, out.c_str());
-    s_done_L = L;
+    s_outfit_L = L;
 }
 }  // namespace native
