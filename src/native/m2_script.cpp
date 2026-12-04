@@ -1,3 +1,4 @@
+#include <cmath>
 #include <utility>
 // Host-side Lua: runs a chunk inside the game's own Lua state. The chunk runs from the main thread's game tick, where no
 // Lua is on the stack; the state comes from the first lua_pcall. A chunk arrives as the file
@@ -401,13 +402,27 @@ static void ApplySpeedometerPlace(Ctx* c) {
     if (!(px > -0.5f && px < 1.5f && py > -0.5f && py < 1.5f)) return;
     const float left = rx - rpx * rw + rw + 0.006f, bottom = ry - rpy * rh + rh - 0.004f;
     const float dx = left + px * w - ax, dy = bottom - h + py * h - ay;  // anchor -> new place
-    const float half = 0.5f;
+    // Only points within the wobble around the game's anchor are moved. 1.2.3-1.2.5 moved anything right of the
+    // middle, which caught the hide slide halfway (getting out of a car): (0.533, 0.593) -> (-0.124, -0.064), off
+    // the screen, until the next car.
+    auto near_anchor = [&](float px_, float py_) { return std::fabs(px_ - ax) < 0.12f && std::fabs(py_ - ay) < 0.12f; };
+    // the hide slide (to past the anchor, off the bottom right) while still flagged shown: from next to the radar it
+    // would cross the screen, so it ends at once
+    if ((R32(root + 0x184) & 2u) && RF32(root + 0x70) > ax + 0.02f && !near_anchor(RF32(root + 0x70), RF32(root + 0x74))) {
+        WF32(root + 0x10, RF32(root + 0x70));
+        WF32(root + 0x14, RF32(root + 0x74));
+        WF32(root + 0x68, RF32(root + 0x70));
+        WF32(root + 0x6c, RF32(root + 0x74));
+        W32(root + 0x180, R32(root + 0x180) | 1u);
+        GuestCallFrom(c, 0x841380u, {}, root);
+        return;
+    }
     if (R32(root + 0x184) & 2u) {
-        if (RF32(root + 0x70) > half) { WF32(root + 0x70, RF32(root + 0x70) + dx); WF32(root + 0x74, RF32(root + 0x74) + dy); }
-        if (RF32(root + 0x68) > half) { WF32(root + 0x68, RF32(root + 0x68) + dx); WF32(root + 0x6c, RF32(root + 0x6c) + dy); }
+        if (near_anchor(RF32(root + 0x70), RF32(root + 0x74))) { WF32(root + 0x70, RF32(root + 0x70) + dx); WF32(root + 0x74, RF32(root + 0x74) + dy); }
+        if (near_anchor(RF32(root + 0x68), RF32(root + 0x6c))) { WF32(root + 0x68, RF32(root + 0x68) + dx); WF32(root + 0x6c, RF32(root + 0x6c) + dy); }
     }
     const float x = RF32(root + 0x10), y = RF32(root + 0x14);
-    if (x > half) {
+    if (near_anchor(x, y)) {
         WF32(root + 0x10, x + dx);
         WF32(root + 0x14, y + dy);
         W32(root + 0x180, R32(root + 0x180) | 1u);

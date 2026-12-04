@@ -40,6 +40,8 @@ void CursorUnknown();
 void TouchCursorBy(float dx, float dy);
 void TouchTap(float x, float y);
 void TouchWheel(int steps);
+void TouchToGame();
+void TouchReleaseAll();
 std::string ArenaUsage();
 }  // namespace native
 
@@ -128,6 +130,17 @@ void m2_cursor_unknown(void) { native::CursorUnknown(); }
 void m2_cursor_by(float dx, float dy) { native::TouchCursorBy(dx, dy); }
 void m2_tap(float x, float y) { native::TouchTap(x, y); }
 void m2_wheel(int steps) { native::TouchWheel(steps); }
+// Whether SDL holds a key down (what DirectInput reads): the overlay re-asserts or lets go of its keys when the two
+// disagree (SDL clears every key when the window loses focus: a banner, Control Center, the app switcher).
+int m2_key_state(int scancode) {
+    int n = 0;
+    const Uint8* st = SDL_GetKeyboardState(&n);
+    return scancode >= 0 && scancode < n && st[scancode] ? 1 : 0;
+}
+// Back to play from a menu or the map: cursor moves still queued would turn the camera.
+void m2_input_to_game(void) { native::TouchToGame(); }
+// Everything up: keys, mouse buttons, queued motion (the app goes inactive, a touch was lost).
+void m2_release_all(void) { native::TouchReleaseAll(); }
 void m2_fps_cap(int fps) {
     if (native::g_fps_cap.exchange(fps) != fps) native::Log("fps: thermal cap %d", fps);
 }

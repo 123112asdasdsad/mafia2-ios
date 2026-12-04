@@ -328,6 +328,14 @@ void InitInput() {
 }
 
 void ForwardInput(const SDL_Event& e) {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    // Fingers reach the game through the touch overlay only. A touch that lands on SDL's own view (it is re-added over
+    // the overlay now and then) came through again as SDL's mouse: motion that whipped the camera, a press that fired.
+    if ((e.type == SDL_MOUSEMOTION && e.motion.which == SDL_TOUCH_MOUSEID) ||
+        ((e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) && e.button.which == SDL_TOUCH_MOUSEID) ||
+        (e.type == SDL_MOUSEWHEEL && e.wheel.which == SDL_TOUCH_MOUSEID))
+        return;
+#endif
     SDL_Window* w = SDL_GetWindowFromID(e.type == SDL_KEYDOWN || e.type == SDL_KEYUP ? e.key.windowID
                                         : e.type == SDL_MOUSEMOTION                  ? e.motion.windowID
                                         : e.type == SDL_MOUSEWHEEL                   ? e.wheel.windowID
@@ -490,6 +498,27 @@ void TouchLook(int dx, int dy) {
     g_look_dx += dx;
     g_look_dy += dy;
     CursorUnknown();
+}
+
+// Back to play: what the menus' cursor still had queued (trackpad steps, the run into the corner) would reach the
+// game as mouse motion, which in play turns the camera: a whip after the map or the pause menu. Dropped here.
+void TouchToGame() {
+    const int32_t qx = g_mouse_dx.exchange(0), qy = g_mouse_dy.exchange(0), slam = g_cursor_slam.exchange(0);
+    CursorUnknown();
+    if (qx || qy || slam) Log("touch: back to play, dropped queued cursor motion %d,%d and %d corner reads", qx, qy, slam);
+}
+
+// All input up (the app goes inactive): keys through SDL, the delivered mouse buttons, queued motion.
+void TouchReleaseAll() {
+    SDL_ResetKeyboard();
+    for (int i = 0; i < SDL_NUM_SCANCODES; ++i) g_injected[i] = false;
+    const uint32_t b = g_btn_delivered.load();
+    if (b & 1) TouchMouseButton(SDL_BUTTON_LEFT, false);
+    if (b & 2) TouchMouseButton(SDL_BUTTON_RIGHT, false);
+    if (b & 4) TouchMouseButton(SDL_BUTTON_MIDDLE, false);
+    g_look_dx = 0;
+    g_look_dy = 0;
+    TouchToGame();
 }
 
 // The mouse wheel (the game's next / previous weapon): `steps` notches, positive away from the user.

@@ -188,6 +188,7 @@ final class TouchOverlay: UIView {
     private var stickHome = CGPoint.zero, stickCenter = CGPoint.zero
     private var stickTouch: UITouch?
     private var dirDown = [false, false, false, false]  // W A S D
+    private var stickHoldUntil = Date.distantPast
     private var stickRun = false, runButtonHeld = false, shiftDown = false
     private let stickBase = CAShapeLayer(), stickKnob = CAShapeLayer()
     // camera / menu trackpad
@@ -231,7 +232,7 @@ final class TouchOverlay: UIView {
         layer.addSublayer(stickBase)
         layer.addSublayer(stickKnob)
         CATransaction.commit()
-        fpsLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        fpsLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
         fpsLabel.textColor = UIColor(white: 1, alpha: 0.92)
         fpsLabel.numberOfLines = 0
         fpsLabel.backgroundColor = UIColor(white: 0, alpha: 0.45)
@@ -244,7 +245,17 @@ final class TouchOverlay: UIView {
         NotificationCenter.default.addObserver(self, selector: #selector(padsChanged),
                                                name: .GCControllerDidDisconnect, object: nil)
         haptic.prepare()
+        // the app going inactive (a call, Control Center, the app switcher) takes the touches with it: everything up,
+        // on our side and in the game, so nothing is held when play resumes
+        NotificationCenter.default.addObserver(self, selector: #selector(appInactive),
+                                               name: UIApplication.willResignActiveNotification, object: nil)
         applyVisibility(force: true)
+    }
+
+    @objc private func appInactive() {
+        releaseAll()
+        heldKeys.removeAll()
+        m2_release_all()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -344,8 +355,11 @@ final class TouchOverlay: UIView {
     }
 
     private func placeLabel() {
-        let size = fpsLabel.sizeThatFits(CGSize(width: bounds.width / 2, height: 200))
-        fpsLabel.frame = CGRect(x: safeAreaInsets.left + 8, y: safeAreaInsets.top + 6, width: size.width, height: size.height)
+        // right of the radar (top left, m2_script.cpp ApplyRadarCorner ends at ~19 % of the width): over it, the
+        // statistics hid the minimap
+        let x = max(safeAreaInsets.left + 8, bounds.width * 0.21)
+        let fit = fpsLabel.sizeThatFits(CGSize(width: max(120, bounds.width * 0.62 - x), height: 200))
+        fpsLabel.frame = CGRect(x: x, y: safeAreaInsets.top + 6, width: fit.width, height: fit.height)
     }
 
     private func placeStick(knob: CGPoint) {
@@ -427,6 +441,12 @@ final class TouchOverlay: UIView {
             if parent.subviews.last !== self { parent.bringSubviewToFront(self) }
             if frame != parent.bounds { frame = parent.bounds }
         }
+        reapLostTouches()
+        resyncKeys()
+        if stickHoldUntil != .distantPast && Date() >= stickHoldUntil {  // the stick acts again where the thumb is
+            stickHoldUntil = .distantPast
+            if let st = stickTouch { updateStick(st.location(in: self)) }
+        }
         let s = Int(m2_game_state())
         let before = context
         stateKnown = s & 8 != 0
@@ -501,6 +521,13 @@ final class TouchOverlay: UIView {
     }
 
     private func situationChanged() {
+        if mapDragging && !context.contains(.map) {  // the map closed under the finger: the left button would fire
+            m2_touch_button(Int32(Mouse.left), 0)
+            mapDragging = false
+            pinchTouch = nil
+            lookTouch = nil
+        }
+        if !context.contains(.menu) && !context.contains(.movie) { m2_input_to_game() }
         moreOpen = false
         weaponOpen = false
         for b in buttons where b.touch != nil && !visible(b) { release(b) }
@@ -529,9 +556,45 @@ final class TouchOverlay: UIView {
     // events) would never be seen as down, so a key stays down for at least 0.12 s; a new press cancels a
     // release that is still waiting.
     private var keyDownAt: [Int: Date] = [:]
+    private var heldKeys = Set<Int>(), everPressed = Set<Int>()
+    private var keyCheckAt = Date.distantPast
+
+    // The overlay's keys against SDL's key state, a few times a second. SDL lets go of every key when its window
+    // loses focus (a notification banner, Control Center): the stick still pushed forward then did nothing until it
+    // changed direction. The other way, a key SDL holds that the overlay let go of (a release that went missing) is
+    // released: the player walked on by himself. A release still waiting out its 0.12 s is left alone.
+    private func resyncKeys() {
+        guard Date().timeIntervalSince(keyCheckAt) > 0.25 else { return }
+        keyCheckAt = Date()
+        for sc in heldKeys where m2_key_state(Int32(sc)) == 0 { m2_key(Int32(sc), 1) }
+        for sc in everPressed where !heldKeys.contains(sc) && m2_key_state(Int32(sc)) != 0
+                && Date().timeIntervalSince(keyDownAt[sc] ?? .distantPast) > 0.3 {
+            m2_key(Int32(sc), 0)
+        }
+    }
+
+    // A finger whose end never arrived (iOS can drop touchesEnded/Cancelled when views are re-ordered or a system
+    // gesture takes over) kept its role: the stick held W (the player ran on alone) and, with the stick taken, the
+    // next left thumb turned the camera instead. Gone touches are released here, every frame and on every new touch.
+    private func lost(_ t: UITouch?) -> Bool {
+        guard let t else { return false }
+        return t.phase == .ended || t.phase == .cancelled || t.window == nil
+    }
+    private func reapLostTouches() {
+        for b in buttons where lost(b.touch) { release(b) }
+        if lost(stickTouch) { releaseStick() }
+        if lost(pinchTouch) || (lost(lookTouch) && (mapDragging || pinchTouch != nil)) {
+            if mapDragging { m2_touch_button(Int32(Mouse.left), 0); mapDragging = false }
+            pinchTouch = nil
+            lookTouch = nil
+        }
+        if lost(lookTouch) { lookTouch = nil }
+        if lost(dragTouch) { dragButton = nil; dragStick = false; dragTouch = nil }
+    }
     private var keyGen: [Int: Int] = [:]
     private func key(_ sc: Int, _ down: Bool) {
         keyGen[sc, default: 0] += 1
+        if down { heldKeys.insert(sc); everPressed.insert(sc) } else { heldKeys.remove(sc) }
         if down {
             keyDownAt[sc] = Date()
             m2_key(Int32(sc), 1)
@@ -619,6 +682,11 @@ final class TouchOverlay: UIView {
         case .key(let k):
             if b.ctx.contains(.weap) { weaponOpen = false; moreOpen = false }
             if k == SC.f && !stateKnown { manualCar.toggle() }  // the game cannot tell: guess
+            if k == SC.f {  // in or out of a car: the stick lets go for a moment (the game cancels on movement)
+                stickHoldUntil = Date().addingTimeInterval(inCar ? 1.0 : 2.0)
+                if let st = stickTouch { updateStick(st.location(in: self)) }
+                if inCar { for b in buttons where b.ctx.contains(.carKeys) && b.touch != nil { release(b) } }
+            }
             if k == SC.lshift && b.ctx.contains(.more) { setRun(stick: stickRun, button: true) } else { key(k, true) }
         }
         applyVisibility()
@@ -665,7 +733,9 @@ final class TouchOverlay: UIView {
         placeStick(knob: CGPoint(x: stickCenter.x + dx, y: stickCenter.y + dy))
         CATransaction.commit()
         let dead = stickR * 0.3
-        let want = [dy < -dead, dx < -dead, dy > dead, dx > dead]
+        // getting in or out of a car: a thumb resting on the stick cancelled the walk to the door (or drove off)
+        let hold = Date() < stickHoldUntil
+        let want = hold ? [false, false, false, false] : [dy < -dead, dx < -dead, dy > dead, dx > dead]
         let keys = [SC.w, SC.a, SC.s, SC.d]
         for i in 0..<4 where want[i] != dirDown[i] {
             dirDown[i] = want[i]
@@ -773,9 +843,7 @@ final class TouchOverlay: UIView {
             CATransaction.flush()
             return
         }
-        for b in buttons {  // a finger that is gone without its end having been delivered: the button is free again
-            if let old = b.touch, old.phase == .ended || old.phase == .cancelled { release(b) }
-        }
+        reapLostTouches()
         for t in touches {
             let p = t.location(in: self)
             if let b = buttons.first(where: { visible($0) && $0.touch == nil && $0.hit(p) }) {
@@ -825,7 +893,9 @@ final class TouchOverlay: UIView {
             } else if t === stickTouch {
                 updateStick(p)
             } else if t === lookTouch {
-                let dx = p.x - lookLast.x, dy = p.y - lookLast.y
+                // from the touch's own previous point, clamped: a stale stored point made one huge step
+                let q = t.previousLocation(in: self)
+                let dx = max(-120, min(120, p.x - q.x)), dy = max(-120, min(120, p.y - q.y))
                 if !lookMoved && hypot(p.x - lookStart.x, p.y - lookStart.y) > 8 { lookMoved = true }
                 if context.contains(.menu) {
                     if lookMoved { m2_cursor_by(Float(dx), Float(dy)) }
