@@ -9,7 +9,7 @@
 [Русский](README.ru.md) · English
 
 ![iOS 17+](https://img.shields.io/badge/iOS-17%2B-black?style=flat-square&logo=apple)
-![Version](https://img.shields.io/badge/version-1.2.11-b3261e?style=flat-square)
+![Version](https://img.shields.io/badge/version-1.2.12-b3261e?style=flat-square)
 ![Graphics](https://img.shields.io/badge/graphics-DXVK%20%E2%86%92%20MoltenVK%20%E2%86%92%20Metal-444?style=flat-square)
 ![Status](https://img.shields.io/badge/status-beta-d4a017?style=flat-square)
 
@@ -36,7 +36,7 @@ background and title theme straight from your files.
 | 🕹 **Touch controls that follow the game** | A floating stick, a camera trackpad, and context buttons that appear only when the game offers them (Action, Enter car, Break, Climb). Separate sets for on foot, fists, car, menus, shops and lockpicking. |
 | 🗺 **Map gestures** | Drag to pan, pinch to zoom, double-tap to set a marker. |
 | 🔓 **Lockpicking** | Up / down / set buttons for door and car locks. |
-| 📳 **Vibration** | Gamepad-style rumble through Core Haptics: gunfire and car crashes. |
+| 📳 **Vibration** | Gamepad-style rumble through Core Haptics: gunfire, hits, and the car's own force feedback (crashes, impacts, road, skids). |
 | 🧭 **Minimap and speedometer** | Moved to the top left, out of your thumbs' way. |
 | ⚡ **Performance** | Fast / Balanced / Beautiful presets, 540p–1080p, a steady 60 fps mode, thermal throttling, capped shadow cascades, and texture memory saving. |
 | 🔊 **Cleaner sound** | Hermite resampling from 44.1 to 48 kHz, and a soft limiter instead of hard clipping. |
@@ -95,6 +95,7 @@ Every button can be moved in the layout editor (Menu → Edit buttons).
 
 The launcher's **News** page lists every update. Recent ones:
 
+- **1.2.12**: in-car vibration from the game's own steering-wheel feedback, and the Cut Content mod (Free Ride, 12 outfits; off by default). See [docs/cut-content.md](docs/cut-content.md).
 - **1.2.11**: vibration as a full Core Haptics rumble, with a test buzz from the switch.
 - **1.2.10**: rumble on car crashes, cleaner sound, News and About as panels.
 - **1.2.9**: a new icon and identifier (`com.dedsec.mafia2`), with data moved over automatically.
