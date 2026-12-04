@@ -362,13 +362,13 @@ static void ApplyRadarCorner(Ctx* c) {
     Log("radar: moved to the top left corner: (%.3f, %.3f) -> (%.3f, %.3f), size %.3f x %.3f", x, y, nx, ny, w, h);
 }
 
-// The speedometer (hud + 0x50, root widget at +0x30) rests at the HUD layout's bottom-right anchor (layout =
-// speedometer + 4, anchor +0xc4 / +0xc8, shared with the radar and three more HUD parts) and wobbles around it: the
-// root's move animation (start +0x68/+0x6c, target +0x70/+0x74, running while +0x184 has bit 2) is restarted by
-// the game every few frames. With the radar in the top left the speedometer goes to the radar's right, bottoms
-// aligned: every frame its position and the animation's start and target are shifted by the distance from the
-// anchor to the new place, when they are still on the game's side of the screen; the wobble stays. Only while the
-// speedometer is shown (+0x156). (1.2.2 changed the root's pivot instead, which drew it under the radar.)
+// The speedometer (hud + 0x50, root widget at +0x30, the radar's widget class). Measured on the bench (1.2.7, pivot
+// probe in a car): the widget is drawn centred at pos - (pivot - 0.5) * size, with pos at +0x10/+0x14, size +0x18/+0x1c
+// and pivot +0x3c/+0x40, all in screen fractions / widget sizes. The game rewrites pos itself every frame (its
+// slides and a car-dependent rest point: 0.919 and 0.800 seen in one drive), which is why 1.2.3-1.2.6, moving pos,
+// logged a move and still drew it in the bottom right. So pos is left to the game and the pivot is set every frame
+// from the current pos: drawn right of the radar, bottoms aligned. While the game hides it (+0x156 clear), the pivot
+// puts it off the right edge, so it goes at once instead of sliding across the screen.
 static void ApplySpeedometerPlace(Ctx* c) {
     static const int corner = SettingInt("radar_corner", 0);
     if (corner != 1) return;
@@ -377,59 +377,25 @@ static void ApplySpeedometerPlace(Ctx* c) {
     const uint32_t sp = R32(hud + 0x50);
     const uint32_t radar = HudPart(0x58, kHudRadarVtbl);
     if (!GuestPtrOk(sp) || !radar) return;
-    const uint32_t root = R32(sp + 0x30), rroot = R32(radar + 0xa0), layout = R32(sp + 4);
-    if (!GuestPtrOk(root) || R32(root) != kHudWidgetVtbl || !GuestPtrOk(rroot) || R32(rroot) != kHudWidgetVtbl || !GuestPtrOk(layout)) return;
-    if (!R8(root + 0x156)) {
-        // hiding: the game slides it from its place to off the bottom right; from next to the radar that slide
-        // would cross the screen, so it goes to the slide's end at once
-        if ((R32(root + 0x184) & 2u) && RF32(root + 0x10) < 0.5f && RF32(root + 0x70) > 0.5f) {
-            WF32(root + 0x10, RF32(root + 0x70));
-            WF32(root + 0x14, RF32(root + 0x74));
-            WF32(root + 0x68, RF32(root + 0x70));
-            WF32(root + 0x6c, RF32(root + 0x74));
-            W32(root + 0x180, R32(root + 0x180) | 1u);
-            GuestCallFrom(c, 0x841380u, {}, root);
-        }
-        return;
-    }
+    const uint32_t root = R32(sp + 0x30), rroot = R32(radar + 0xa0);
+    if (!GuestPtrOk(root) || R32(root) != kHudWidgetVtbl || !GuestPtrOk(rroot) || R32(rroot) != kHudWidgetVtbl) return;
     const float rx = RF32(rroot + 0x10), ry = RF32(rroot + 0x14);
     if (!(rx < 0.5f && ry < 0.5f)) return;  // the radar is not in the top left yet
-    const float ax = RF32(layout + 0xc4), ay = RF32(layout + 0xc8);
-    if (!(ax > 0.5f && ax <= 1.0f && ay > 0.5f && ay <= 1.0f)) return;
     const float rw = RF32(rroot + 0x18), rh = RF32(rroot + 0x1c), rpx = RF32(rroot + 0x3c), rpy = RF32(rroot + 0x40);
-    const float w = RF32(root + 0x18), h = RF32(root + 0x1c), px = RF32(root + 0x3c), py = RF32(root + 0x40);
+    const float x = RF32(root + 0x10), y = RF32(root + 0x14), w = RF32(root + 0x18), h = RF32(root + 0x1c);
     if (!(w > 0.01f && w < 0.5f && h > 0.01f && h < 0.5f && rw > 0.01f && rw < 0.6f && rh > 0.01f && rh < 0.6f)) return;
-    if (!(px > -0.5f && px < 1.5f && py > -0.5f && py < 1.5f)) return;
-    const float left = rx - rpx * rw + rw + 0.006f, bottom = ry - rpy * rh + rh - 0.004f;
-    const float dx = left + px * w - ax, dy = bottom - h + py * h - ay;  // anchor -> new place
-    // Only points within the wobble around the game's anchor are moved. 1.2.3-1.2.5 moved anything right of the
-    // middle, which caught the hide slide halfway (getting out of a car): (0.533, 0.593) -> (-0.124, -0.064), off
-    // the screen, until the next car.
-    auto near_anchor = [&](float px_, float py_) { return std::fabs(px_ - ax) < 0.12f && std::fabs(py_ - ay) < 0.12f; };
-    // the hide slide (to past the anchor, off the bottom right) while still flagged shown: from next to the radar it
-    // would cross the screen, so it ends at once
-    if ((R32(root + 0x184) & 2u) && RF32(root + 0x70) > ax + 0.02f && !near_anchor(RF32(root + 0x70), RF32(root + 0x74))) {
-        WF32(root + 0x10, RF32(root + 0x70));
-        WF32(root + 0x14, RF32(root + 0x74));
-        WF32(root + 0x68, RF32(root + 0x70));
-        WF32(root + 0x6c, RF32(root + 0x74));
-        W32(root + 0x180, R32(root + 0x180) | 1u);
-        GuestCallFrom(c, 0x841380u, {}, root);
-        return;
-    }
-    if (R32(root + 0x184) & 2u) {
-        if (near_anchor(RF32(root + 0x70), RF32(root + 0x74))) { WF32(root + 0x70, RF32(root + 0x70) + dx); WF32(root + 0x74, RF32(root + 0x74) + dy); }
-        if (near_anchor(RF32(root + 0x68), RF32(root + 0x6c))) { WF32(root + 0x68, RF32(root + 0x68) + dx); WF32(root + 0x6c, RF32(root + 0x6c) + dy); }
-    }
-    const float x = RF32(root + 0x10), y = RF32(root + 0x14);
-    if (near_anchor(x, y)) {
-        WF32(root + 0x10, x + dx);
-        WF32(root + 0x14, y + dy);
-        W32(root + 0x180, R32(root + 0x180) | 1u);
-        GuestCallFrom(c, 0x841380u, {}, root);
-        static int n = 0;
-        if (n++ < 3) Log("speedometer: moved next to the radar: (%.3f, %.3f) -> (%.3f, %.3f), size %.3f x %.3f", x, y, x + dx, y + dy, w, h);
-    }
+    if (!(x > -2.0f && x < 3.0f && y > -2.0f && y < 3.0f)) return;
+    static const float gap = float(SettingInt("speedo_gap", 6)) / 1000.0f;
+    const float left = rx - rpx * rw + rw + gap, top = ry - rpy * rh + rh - h;  // right of the radar, bottoms aligned
+    const bool shown = R8(root + 0x156) != 0;
+    const float npx = shown ? (x - left) / w : (x - 1.5f) / w, npy = shown ? (y - top) / h : (y - 0.5f) / h;
+    if (std::fabs(RF32(root + 0x3c) - npx) < 1e-4f && std::fabs(RF32(root + 0x40) - npy) < 1e-4f) return;
+    WF32(root + 0x3c, npx);
+    WF32(root + 0x40, npy);
+    W32(root + 0x180, R32(root + 0x180) | 1u);
+    GuestCallFrom(c, 0x841380u, {}, root);  // the render node
+    static int n = 0;
+    if (shown && n++ < 3) Log("speedometer: drawn right of the radar at left %.3f top %.3f (pos %.3f, %.3f, pivot %.3f, %.3f, size %.3f x %.3f)", left, top, x, y, npx, npy, w, h);
 }
 
 // ---- the map screen (class built by 0x4fb360, opened through MapScreen). Its method 0x503a30 runs every frame
