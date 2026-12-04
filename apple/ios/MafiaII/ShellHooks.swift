@@ -280,6 +280,8 @@ final class LauncherController: UIViewController {
 
     // The port's updates, newest first (shown on the main screen and under НОВОСТИ).
     static let news: [(v: String, ru: [String], en: [String])] = [
+        ("1.2.11", ["Вибрация как у геймпада: плотная отдача через Core Haptics вместо короткого щелчка", "Проверка вибрации: включите её в «Управлении»"],
+                   ["Gamepad-like vibration: a full rumble through Core Haptics instead of a short tap", "Vibration test: switch it on under Controls"]),
         ("1.2.10", ["Вибрация при авариях: чем сильнее удар, тем сильнее отдача", "Чище звук: плавный пересчёт частоты 44,1 → 48 кГц и мягкий ограничитель вместо обрезки", "«Новости» и «Об игре» панелями"],
                    ["Vibration on crashes: the harder the hit, the stronger it is", "Cleaner sound: smooth 44.1 → 48 kHz resampling and a soft limiter instead of clipping", "News and About as panels"]),
         ("1.2.9", ["Новая иконка и своё имя приложения: com.dedsec.mafia2", "Игра, сохранения и настройки сами переезжают из прежнего приложения"],
@@ -423,13 +425,25 @@ final class LauncherController: UIViewController {
         toggle(set, ("Музыка в меню", "Menu music"), sub: ("Тема главного меню из вашей копии игры", "The title theme from your copy of the game"), key: "launcherMusic", def: true) { [weak self] on in
             self?.setMusic(on)
         }
+        // Optional mod (src/native/m2_mod_cut.cpp): pieces cut from the game that its own files still hold. Off: the
+        // game is exactly as released; the two rows below do nothing while it is off.
+        toggle(set, ("Вырезанный контент (мод)", "Cut content (mod)"),
+               sub: ("Возвращает вырезанное из ваших файлов игры. Выкл: игра без изменений", "Brings back what was cut, from your game files. Off: the game as released"),
+               key: "modCut", def: false)
+        choice(set, ("Мод: новая игра", "Mod: New Game"), key: "modCutStart", [("Глава 1", "Chapter 1"), ("Свободная езда", "Free Ride")], def: 0,
+               sub: ("Вырезанный режим: летний город, $500, все машины в гараже, без заданий",
+                     "The cut mode: summer city, $500, every car in the garage, no missions"))
+        choice(set, ("Мод: костюм", "Mod: outfit"), key: "modCutOutfit",
+               [("Обычный", "Usual")] + Self.modCutOutfits.map { ($0.1, $0.2) }, def: 0,
+               sub: ("Неиспользованные модели: костюмы Rags to Riches и Джо. Надевается после загрузки", "Unused models: Rags to Riches suits and Joe. Put on after a load"))
 
         let ctl = page()
         choice(ctl, ("В машине", "In the car"), key: "carControl", [("Джойстик", "Stick"), ("Кнопки", "Buttons")], def: 0,
                sub: ("Руль стиком или кнопками влево / вправо и педалями", "Steer with the stick or with left / right buttons and pedals"))
         choice(ctl, ("Мини-карта", "Minimap"), key: "radarCorner", [("Справа внизу", "Bottom right"), ("Слева вверху", "Top left")], def: 1,
                sub: ("Слева вверху спидометр встаёт справа от карты", "At the top left the speedometer sits right of the map"))
-        toggle(ctl, ("Вибрация", "Vibration"), sub: ("Отдача, удары и столкновения, как у геймпада", "Recoil, hits and crashes, as on a gamepad"), key: "vibration", def: true)
+        toggle(ctl, ("Вибрация", "Vibration"), sub: ("Выстрелы и аварии, как у геймпада. Включите — телефон вздрогнет для проверки", "Shots and crashes, as on a gamepad. Switch on to feel a test buzz"),
+               key: "vibration", def: true) { on in if on { TouchOverlay.rumble(strength: 0.9) } }
         toggle(ctl, ("Контекстные кнопки", "Context buttons"), sub: ("«Действие» и «Сесть» только когда доступны", "“Action” and “Enter” only when available"), key: "contextActions", def: true)
         toggle(ctl, ("Подписи под кнопками", "Button labels"), sub: ("Название под каждой кнопкой", "A name under every button"), key: "labels", def: true)
         slider(ctl, ("Размер кнопок", "Button size"), key: "btnScale", min: 0.8, max: 1.4, step: 0.1, def: 1.0, format: "×%.1f")
@@ -829,6 +843,16 @@ final class LauncherController: UIViewController {
         }
     }
 
+    /// The cut-content mod's outfits: the game's model name, then its name in Russian and English. Only models checked
+    /// on the bench (m2_mod_cut.cpp kOutfits); VITNAH_T, for one, crashes the game.
+    static let modCutOutfits: [(String, String, String)] = [
+        ("RTRD1", "Rags to Riches 1", "Rags to Riches 1"), ("RTRD2", "Rags to Riches 2", "Rags to Riches 2"),
+        ("RTRH", "Rags to Riches 3", "Rags to Riches 3"), ("RTRKSL", "Rags to Riches 4", "Rags to Riches 4"),
+        ("RTRL1", "Rags to Riches 5", "Rags to Riches 5"), ("RTRL2", "Rags to Riches 6", "Rags to Riches 6"),
+        ("RTRPRA", "Rags to Riches 7", "Rags to Riches 7"), ("RTRVEZ", "Rags to Riches 8", "Rags to Riches 8"),
+        ("JOED1", "Джо 1", "Joe 1"), ("JOEL1", "Джо 2", "Joe 2"), ("JOEH", "Джо 3", "Joe 3"), ("JOEPRA", "Джо 4", "Joe 4"),
+    ]
+
     /// The choices as host settings for this start.
     func apply() -> Int32 {
         let preset = min(2, max(0, d.object(forKey: "preset") as? Int ?? 0))
@@ -860,6 +884,12 @@ final class LauncherController: UIViewController {
         }
         setenv("MAFIA2RE_RADAR_CORNER", (d.object(forKey: "radarCorner") as? Int ?? 1) == 1 ? "1" : "0", 1)
         setenv("MAFIA2RE_STATS", (d.object(forKey: "stats") as? Bool ?? true) ? "1" : "0", 1)
+        // the cut-content mod: off unless switched on here
+        let mod = d.bool(forKey: "modCut")
+        setenv("MAFIA2RE_MOD_CUT_CONTENT", mod ? "1" : "0", 1)
+        setenv("MAFIA2RE_MOD_CUT_FREERIDE", mod && (d.object(forKey: "modCutStart") as? Int ?? 0) == 1 ? "1" : "0", 1)
+        let outfit = d.object(forKey: "modCutOutfit") as? Int ?? 0
+        setenv("MAFIA2RE_MOD_CUT_OUTFIT", mod && outfit >= 1 && outfit <= Self.modCutOutfits.count ? Self.modCutOutfits[outfit - 1].0 : "", 1)
         return Int32(d.object(forKey: "gameLanguage") as? Int ?? 0)
     }
 }

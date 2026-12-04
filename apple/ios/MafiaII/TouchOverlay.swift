@@ -168,8 +168,6 @@ final class TouchOverlay: UIView {
     private var labels: Bool { defaults.object(forKey: "labels") as? Bool ?? true }
     private var vibration: Bool { defaults.object(forKey: "vibration") as? Bool ?? true }
     // the game's gamepad rumble (m2_feel.cpp), on the Taptic Engine
-    private let rumbleHeavy = UIImpactFeedbackGenerator(style: .heavy)
-    private let rumbleRigid = UIImpactFeedbackGenerator(style: .rigid)
     private var lastRumble = Date.distantPast
 
     // situation (m2_game_state)
@@ -257,14 +255,54 @@ final class TouchOverlay: UIView {
         applyVisibility(force: true)
     }
 
-    // The strongest effect the game played since the last frame: strong ones heavy, light ones a crisp tap. At most
-    // one every 70 ms, so automatic fire buzzes instead of blurring into one long hum.
+    // The strongest effect the game played since the last frame, as a gamepad's rumble: a continuous Core Haptics
+    // buzz (low sharpness, 90-260 ms by strength) on the Taptic Engine. 1.2.8-1.2.10 played one UIKit "impact" tap,
+    // too short and light to feel as rumble in a moving game. At most one every 70 ms, so automatic fire buzzes.
     private func playRumble() {
         let r = Int(m2_rumble_take())
         guard r > 0, vibration, !padConnected, Date().timeIntervalSince(lastRumble) > 0.07 else { return }
         lastRumble = Date()
-        let k = CGFloat(min(1000, r)) / 1000
-        if k > 0.6 { rumbleHeavy.impactOccurred(intensity: k) } else { rumbleRigid.impactOccurred(intensity: max(0.35, k * 1.4)) }
+        Self.rumble(strength: Float(min(1000, r)) / 1000)
+    }
+
+    private static var engine: CHHapticEngine?
+    private static var engineDead = false
+    private static let fallback = UIImpactFeedbackGenerator(style: .heavy)
+    /// A rumble of strength 0...1 (also used by the launcher's test).
+    static func rumble(strength k: Float) {
+        if engine == nil && !engineDead && CHHapticEngine.capabilitiesForHardware().supportsHaptics {
+            do {
+                let e = try CHHapticEngine()
+                e.playsHapticsOnly = true
+                e.isAutoShutdownEnabled = true
+                e.resetHandler = { try? Self.engine?.start() }
+                e.stoppedHandler = { _ in }
+                try e.start()
+                engine = e
+            } catch {
+                engineDead = true
+            }
+        }
+        guard let e = engine else { fallback.impactOccurred(intensity: CGFloat(max(0.4, k))); return }
+        let intensity = 0.45 + 0.55 * k
+        let duration = 0.09 + 0.17 * Double(k)
+        let events = [
+            CHHapticEvent(eventType: .hapticTransient, parameters: [
+                CHHapticEventParameter(parameterID: .hapticIntensity, value: min(1, intensity + 0.1)),
+                CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.45)], relativeTime: 0),
+            CHHapticEvent(eventType: .hapticContinuous, parameters: [
+                CHHapticEventParameter(parameterID: .hapticIntensity, value: intensity),
+                CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.12)], relativeTime: 0, duration: duration),
+        ]
+        let fade = CHHapticParameterCurve(parameterID: .hapticIntensityControl, controlPoints: [
+            .init(relativeTime: 0, value: 1), .init(relativeTime: duration * 0.6, value: 0.8), .init(relativeTime: duration, value: 0)], relativeTime: 0)
+        do {
+            let pattern = try CHHapticPattern(events: events, parameterCurves: [fade])
+            try e.start()
+            try e.makePlayer(with: pattern).start(atTime: CHHapticTimeImmediate)
+        } catch {
+            fallback.impactOccurred(intensity: CGFloat(max(0.4, k)))
+        }
     }
 
     @objc private func appInactive() {
