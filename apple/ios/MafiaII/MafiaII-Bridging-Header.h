@@ -31,7 +31,13 @@ void m2_wheel(int steps);
 int m2_key_state(int scancode);
 void m2_input_to_game(void);
 void m2_release_all(void);
-int m2_rumble_take(void);
+// rumble (m2_feel.cpp): the pad's two motors right now, 0..1 (low = heavy, high = light and buzzy)
+void m2_rumble_motors(float* low, float* high);
+// the strongest hit since the last call: 1 with its strength and sharpness 0..1, or 0
+int m2_rumble_tap(float* strength, float* sharpness);
+// everything queued dropped (paused, vibration off, a pad in use)
+void m2_rumble_clear(void);
+void m2_log(const char* line);
 void* m2_menu_video_open(const char* path, int* w, int* h, double* fps);
 int m2_menu_video_frame(void* video, unsigned char* bgra, int stride);
 void m2_menu_video_close(void* video);

@@ -118,6 +118,20 @@ int UpdateState(Ctx* c, uint32_t L, bool publish = true) {
         s_clock = clock;
         s_clock_frame = frame;
     }
+    // A car whose speed changes between reads is a running game (physics stands still in a real pause): the mission
+    // clock alone stalled at times while driving, and the "paused" bit then switched the touch controls to the menu
+    // set mid-drive (1.2.12 log: 152.6-158.4 s in a car). 262144: the player's car is moving (a scripted lock in a
+    // moving car is then not taken for a cutscene at once, TouchOverlay.swift).
+    {
+        static bool s_valid = false;
+        static float s_sp_seen = 0;
+        float sp = 0, dm = 0;
+        const bool valid = cpos != std::string::npos && sscanf(out.c_str() + cpos + 3, "%f,%f", &sp, &dm) >= 1;
+        if (valid && s_valid && std::fabs(sp - s_sp_seen) > 0.01f) s_clock_frame = frame;
+        if (valid && std::fabs(sp) > 1.0f) bits |= 262144;  // reversing too, in case the speed is signed
+        s_valid = valid;
+        s_sp_seen = sp;
+    }
     if ((bits & 1) && !clock.empty() && clock != "?" && frame - s_clock_frame > 40) bits |= 32;
     g_state_frame.store(frame, std::memory_order_relaxed);
     // "|x=<selected weapon>,<in cover>,<controls locked>,<control style>": the situation for the touch controls.
@@ -537,6 +551,12 @@ int GameStateBits() {  // as nativeGameState: 1 player, 2 vehicle, 4 movie, 8 kn
     if (st & 1) st |= g_menu_bits.load(std::memory_order_relaxed);  // 16384: a shop menu is open (also under the pause menu)
     if (st & 1) st |= LockpickBits();  // 65536: the player picks a lock (W / S, E, Backspace)
     st |= MapBits();  // 131072: the map screen is open (drag pans, pinch zooms, tap sets a marker)
+    {  // every change of player / car / paused / locked into the log: the overlay switches its controls on these
+        static std::atomic<int> s_last{-1};  // also called from the debug console's thread
+        const int k = st & (1 | 2 | 32 | 64);
+        const int prev = s_last.exchange(k, std::memory_order_relaxed);
+        if (prev != k && prev >= 0) Log("state bits: player %d car %d paused %d locked %d", k & 1, (k >> 1) & 1, (k >> 5) & 1, (k >> 6) & 1);
+    }
     return st | (g_movies_open.load(std::memory_order_relaxed) > 0 ? 4 : 0) |
            (g_menu_videos_open.load(std::memory_order_relaxed) > 0 ? 16 : 0);
 }

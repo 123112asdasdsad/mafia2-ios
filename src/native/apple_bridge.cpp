@@ -130,6 +130,8 @@ void m2_cursor_unknown(void) { native::CursorUnknown(); }
 void m2_cursor_by(float dx, float dy) { native::TouchCursorBy(dx, dy); }
 void m2_tap(float x, float y) { native::TouchTap(x, y); }
 void m2_wheel(int steps) { native::TouchWheel(steps); }
+// A line from the Swift side (the touch overlay) into the game's log.
+void m2_log(const char* line) { native::Log("%s", line); }
 // Whether SDL holds a key down (what DirectInput reads): the overlay re-asserts or lets go of its keys when the two
 // disagree (SDL clears every key when the window loses focus: a banner, Control Center, the app switcher).
 int m2_key_state(int scancode) {

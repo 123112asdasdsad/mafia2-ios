@@ -168,7 +168,6 @@ final class TouchOverlay: UIView {
     private var labels: Bool { defaults.object(forKey: "labels") as? Bool ?? true }
     private var vibration: Bool { defaults.object(forKey: "vibration") as? Bool ?? true }
     // the game's gamepad rumble (m2_feel.cpp), on the Taptic Engine
-    private var lastRumble = Date.distantPast
 
     // situation (m2_game_state)
     private var gameMode = false, inCar = false, manualCar = false, stateKnown = false, lastPlayer = false
@@ -192,6 +191,12 @@ final class TouchOverlay: UIView {
     private var stickTouch: UITouch?
     private var dirDown = [false, false, false, false]  // W A S D
     private var stickHoldUntil = Date.distantPast
+    // fingers still on the glass, for picking them up again after the controls changed under them (adoptOrphans)
+    private var liveTouches = Set<UITouch>()
+    private var orphaned = Set<UITouch>()     // fingers still down whose game button or stick was taken away
+    private var exitHeld = Set<UITouch>()     // fingers on the pedals when Выйти was tapped: left alone until lifted
+    private var lastInCar = false
+    private var pauseAskedAt = Date.distantPast
     private var stickRun = false, runButtonHeld = false, shiftDown = false
     private let stickBase = CAShapeLayer(), stickKnob = CAShapeLayer()
     // camera / menu trackpad
@@ -255,55 +260,25 @@ final class TouchOverlay: UIView {
         applyVisibility(force: true)
     }
 
-    // The strongest effect the game played since the last frame, as a gamepad's rumble: a continuous Core Haptics
-    // buzz (low sharpness, 90-260 ms by strength) on the Taptic Engine. 1.2.8-1.2.10 played one UIKit "impact" tap,
-    // too short and light to feel as rumble in a moving game. At most one every 70 ms, so automatic fire buzzes.
+    // The game's pad rumble (m2_feel.cpp: two motors and hits) to the Taptic Engine (Rumble, below), every tick.
+    // Silent and cleared while the game stands (menus, pause), on the map, in movies, in the layout editor, with a
+    // pad in use (the game rumbles the pad itself) or with vibration off.
     private func playRumble() {
-        let r = Int(m2_rumble_take())
-        guard r > 0, vibration, !padConnected, Date().timeIntervalSince(lastRumble) > 0.07 else { return }
-        lastRumble = Date()
-        Self.rumble(strength: Float(min(1000, r)) / 1000)
+        let live = vibration && !padConnected && gameMode && !movie && !mapOpen && !editing
+        var low: Float = 0, high: Float = 0, tap: Float = 0, sharp: Float = 0
+        if live {
+            m2_rumble_motors(&low, &high)
+            if m2_rumble_tap(&tap, &sharp) == 0 { tap = 0 }
+        } else {
+            m2_rumble_clear()
+        }
+        Rumble.shared.update(low: low, high: high, tap: tap, tapSharpness: sharp, gain: live ? 1 : 0)
     }
 
-    private static var engine: CHHapticEngine?
-    private static var engineDead = false
-    private static let fallback = UIImpactFeedbackGenerator(style: .heavy)
-    /// A rumble of strength 0...1 (also used by the launcher's test).
-    static func rumble(strength k: Float) {
-        if engine == nil && !engineDead && CHHapticEngine.capabilitiesForHardware().supportsHaptics {
-            do {
-                let e = try CHHapticEngine()
-                e.playsHapticsOnly = true
-                e.isAutoShutdownEnabled = true
-                e.resetHandler = { try? Self.engine?.start() }
-                e.stoppedHandler = { _ in }
-                try e.start()
-                engine = e
-            } catch {
-                engineDead = true
-            }
-        }
-        guard let e = engine else { fallback.impactOccurred(intensity: CGFloat(max(0.4, k))); return }
-        let intensity = 0.45 + 0.55 * k
-        let duration = 0.09 + 0.17 * Double(k)
-        let events = [
-            CHHapticEvent(eventType: .hapticTransient, parameters: [
-                CHHapticEventParameter(parameterID: .hapticIntensity, value: min(1, intensity + 0.1)),
-                CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.45)], relativeTime: 0),
-            CHHapticEvent(eventType: .hapticContinuous, parameters: [
-                CHHapticEventParameter(parameterID: .hapticIntensity, value: intensity),
-                CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.12)], relativeTime: 0, duration: duration),
-        ]
-        let fade = CHHapticParameterCurve(parameterID: .hapticIntensityControl, controlPoints: [
-            .init(relativeTime: 0, value: 1), .init(relativeTime: duration * 0.6, value: 0.8), .init(relativeTime: duration, value: 0)], relativeTime: 0)
-        do {
-            let pattern = try CHHapticPattern(events: events, parameterCurves: [fade])
-            try e.start()
-            try e.makePlayer(with: pattern).start(atTime: CHHapticTimeImmediate)
-        } catch {
-            fallback.impactOccurred(intensity: CGFloat(max(0.4, k)))
-        }
-    }
+    /// The launcher's test (ShellHooks.swift: TouchOverlay.rumble(strength: 0.9)).
+    static func rumble(strength k: Float) { Rumble.shared.test(k) }
+
+    private func note(_ s: String) { s.withCString { m2_log($0) } }
 
     @objc private func appInactive() {
         releaseAll()
@@ -491,7 +466,11 @@ final class TouchOverlay: UIView {
 
     @objc private func tick() {
         if let parent = superview {  // SDL re-adds its view controller's view over us (ShellHooks.swift)
-            if parent.subviews.last !== self { parent.bringSubviewToFront(self) }
+            if parent.subviews.last !== self {
+                parent.bringSubviewToFront(self)
+                // SDL's view takes no touches: one that began on it while it was on top was lost to the overlay
+                for v in parent.subviews where v !== self { v.isUserInteractionEnabled = false }
+            }
             if frame != parent.bounds { frame = parent.bounds }
         }
         reapLostTouches()
@@ -500,6 +479,7 @@ final class TouchOverlay: UIView {
         if stickHoldUntil != .distantPast && Date() >= stickHoldUntil {  // the stick acts again where the thumb is
             stickHoldUntil = .distantPast
             if let st = stickTouch { updateStick(st.location(in: self)) }
+            if !inCar { adoptOrphans() }  // on foot: the thumb on the stick walks again (never the pedals after Выйти)
         }
         let s = Int(m2_game_state())
         let before = context
@@ -508,14 +488,24 @@ final class TouchOverlay: UIView {
         if stateKnown && player != lastPlayer {
             lastPlayer = player
             gameMode = player  // into a mission: game controls; back to the main menu: menu controls
+            pauseAskedAt = .distantPast
         }
         inCar = stateKnown ? s & 2 != 0 : manualCar
+        if inCar != lastInCar {  // into or out of a car: the stick from before must not steer on its own
+            lastInCar = inCar
+            stickHoldUntil = .distantPast
+            if let st = stickTouch {
+                if inCar && carButtons { releaseStick() }  // no stick in the car: the finger may land on ← / →
+                else { stickCenter = st.location(in: self); updateStick(stickCenter) }  // neutral where the thumb is
+            }
+        }
         movie = s & 4 != 0
         // The game also locks the controls for a moment inside fights (grabs, finishing moves): only a lock that
         // lasts a second is a scripted scene. Showing the skip set at once took the punch button away mid-fight.
         if player && s & 64 != 0 {
             if lockedSince == nil { lockedSince = Date() }
-            locked = Date().timeIntervalSince(lockedSince!) > 1.0
+            // a moving car (262144) keeps its pedals a little longer: a short scripted lock while driving
+            locked = Date().timeIntervalSince(lockedSince!) > ((inCar && s & 262144 != 0) ? 3.0 : 1.0)
         } else {
             lockedSince = nil
             locked = false
@@ -547,8 +537,17 @@ final class TouchOverlay: UIView {
         let paused = player && s & 32 != 0
         if paused != lastPaused {
             lastPaused = paused
-            if player { gameMode = !paused }
+            if player { gameMode = !paused; note("touch: game \(paused ? "paused" : "runs") -> \(paused ? "menu" : "game") controls") }
         }
+        // Pause tapped but the game did not pause (or only for a moment the clock test missed): back to the game
+        // controls instead of staying on the menu set while driving.
+        if !gameMode && player && !paused && !mapOpen && !shopMenu && !lockpicking && !movie
+            && pauseAskedAt != .distantPast && Date().timeIntervalSince(pauseAskedAt) > 3.0 {  // the pause bit needs 40+ frames
+            pauseAskedAt = .distantPast
+            gameMode = true
+            note("touch: Pause tapped but the game runs -> game controls")
+        }
+        if paused || (gameMode && pauseAskedAt != .distantPast && Date().timeIntervalSince(pauseAskedAt) > 3.0) { pauseAskedAt = .distantPast }
         if let forced = ProcessInfo.processInfo.environment["M2_OVERLAY_CTX"] {  // test aid (simulator screenshots)
             gameMode = forced != "menu"; inCar = forced == "car"; movie = forced == "movie"
             weaponOpen = false; moreOpen = false; fighting = forced == "fight"; locked = forced == "scene"; lockedSince = locked ? .distantPast : nil
@@ -589,6 +588,38 @@ final class TouchOverlay: UIView {
         if !(onFoot(context) || context == .car), stickTouch != nil { releaseStick() }
         if inCar && stickRun { setRun(stick: false, button: runButtonHeld) }
         if context.contains(.menu) { m2_cursor_unknown() }
+        adoptOrphans()
+    }
+
+    // Fingers that stayed down while the controls changed under them (a pause blip, a short lock, getting in or out)
+    // had lost their button or stick and did nothing until lifted: gas, steering or the stick went dead mid-drive.
+    // Back in a game context they take up what is under them again: a held key (pedals, steering, handbrake: the
+    // continuous ones, never a one-shot like F, E or M) or the stick, centred where the thumb is.
+    private func adoptOrphans() {
+        liveTouches = liveTouches.filter { !lost($0) }
+        orphaned = orphaned.intersection(liveTouches)
+        exitHeld = exitHeld.intersection(liveTouches)
+        let c = context
+        guard onFoot(c) || c == .car, !editing else { return }
+        let continuous: Set<Int> = c == .car ? [SC.w, SC.a, SC.s, SC.d, SC.space] : []  // on foot Space jumps: never re-pressed
+        for t in orphaned where !exitHeld.contains(t) && t !== stickTouch && t !== lookTouch && t !== pinchTouch
+                && t !== dragTouch && !buttons.contains(where: { $0.touch === t }) {
+            let p = t.location(in: self)
+            if let b = buttons.first(where: { visible($0) && $0.touch == nil && $0.hit(p) }) {
+                if case .key(let k) = b.action, continuous.contains(k), !b.isToggle {
+                    orphaned.remove(t)
+                    press(b, t)
+                    note("touch: finger picked up again on \(b.caption)")
+                }
+            } else if (onFoot(c) || (c == .car && !carButtons)) && stickTouch == nil && p.x < bounds.width * 0.42
+                        && p.y > bounds.height * 0.3 {
+                orphaned.remove(t)
+                stickTouch = t
+                stickCenter = p
+                updateStick(p)
+                note("touch: finger picked up again as the stick")
+            }
+        }
     }
 
     private func hintEdit() {
@@ -644,6 +675,7 @@ final class TouchOverlay: UIView {
         }
         if lost(lookTouch) { lookTouch = nil }
         if lost(dragTouch) { dragButton = nil; dragStick = false; dragTouch = nil }
+        liveTouches = liveTouches.filter { !lost($0) }
     }
     private var keyGen: [Int: Int] = [:]
     private func key(_ sc: Int, _ down: Bool) {
@@ -694,7 +726,9 @@ final class TouchOverlay: UIView {
             skipMovie()
         case .toGame:
             gameMode = true
+            pauseAskedAt = .distantPast
         case .toMenu:
+            pauseAskedAt = .distantPast
             releaseAll()
             b.touch = t
             gameMode = false
@@ -722,6 +756,7 @@ final class TouchOverlay: UIView {
             paint(b)
             fpsLabel.text = nil
         case .pause:
+            pauseAskedAt = Date()
             key(SC.escape, true)
         case .mouse(let m) where b.isToggle:  // aim: one tap on, one tap off
             b.latched.toggle()
@@ -739,7 +774,12 @@ final class TouchOverlay: UIView {
             if k == SC.f {  // in or out of a car: the stick lets go for a moment (the game cancels on movement)
                 stickHoldUntil = Date().addingTimeInterval(inCar ? 1.0 : 2.0)
                 if let st = stickTouch { updateStick(st.location(in: self)) }
-                if inCar { for b in buttons where b.ctx.contains(.carKeys) && b.touch != nil { release(b) } }
+                if inCar {
+                    for b in buttons where b.ctx.contains(.carKeys) && b.touch != nil {
+                        if let t = b.touch { exitHeld.insert(t) }
+                        release(b)
+                    }
+                }
             }
             if k == SC.lshift && b.ctx.contains(.more) { setRun(stick: stickRun, button: true) } else { key(k, true) }
         }
@@ -747,6 +787,10 @@ final class TouchOverlay: UIView {
     }
 
     private func release(_ b: Button) {
+        if let t = b.touch, !lost(t), !b.ctx.intersection([.foot, .fight, .car, .carKeys]).isEmpty,
+           b.ctx.intersection([.menu, .map, .shop, .lockpick, .scene, .movie, .edit]).isEmpty {
+            orphaned.insert(t)  // the finger stays down: adoptOrphans may give it its role back
+        }
         b.touch = nil
         paint(b)
         switch b.action {
@@ -801,6 +845,7 @@ final class TouchOverlay: UIView {
     }
 
     private func releaseStick() {
+        if let t = stickTouch, !lost(t) { orphaned.insert(t) }
         stickTouch = nil
         updateStick(stickCenter)
         stickCenter = stickHome
@@ -898,6 +943,7 @@ final class TouchOverlay: UIView {
             return
         }
         reapLostTouches()
+        liveTouches.formUnion(touches)
         for t in touches {
             let p = t.location(in: self)
             if let b = buttons.first(where: { visible($0) && $0.touch == nil && $0.hit(p) }) {
@@ -964,6 +1010,9 @@ final class TouchOverlay: UIView {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        liveTouches.subtract(touches)
+        orphaned.subtract(touches)
+        exitHeld.subtract(touches)
         for t in touches {
             if t === dragTouch {
                 if let b = dragButton {
@@ -995,6 +1044,9 @@ final class TouchOverlay: UIView {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        liveTouches.subtract(touches)
+        orphaned.subtract(touches)
+        exitHeld.subtract(touches)
         for t in touches {
             if t === dragTouch { dragButton = nil; dragStick = false; dragTouch = nil }
             if let b = buttons.first(where: { $0.touch === t }) { release(b) }
@@ -1003,5 +1055,206 @@ final class TouchOverlay: UIView {
             else if t === lookTouch { lookTouch = nil }
         }
         CATransaction.flush()
+    }
+}
+
+/// The game's pad rumble on the Taptic Engine, felt the way a console pad feels: one long continuous event whose
+/// intensity and sharpness follow the host's two motors every tick (dynamic parameters, no new player per event),
+/// plus a transient for each hit. Every Core Haptics call runs on `q`, never on the main thread the game runs on; the
+/// engine is started once, asynchronously, and again after a reset or stop. 1.2.11-1.2.12 started the engine and
+/// made a player for every event on the main thread.
+final class Rumble {
+    static let shared = Rumble()
+    private let q = DispatchQueue(label: "mafia2.rumble", qos: .userInteractive)
+    private var engine: CHHapticEngine?
+    private var hum: CHHapticAdvancedPatternPlayer?
+    private var humOn = false
+    private var running = false, starting = false, dead = false, suspended = false
+    private var failures = 0
+    private var nextStart: CFTimeInterval = 0       // a failed start waits before the next try (backoff)
+    private var lastApply: CFTimeInterval = 0       // the hum falls silent when the ticks stop (the game stalled)
+    private var idleSince: CFTimeInterval = 0       // the engine stops after 10 s with nothing to play
+    private var lastLevel: Float = -1, lastSharp: Float = -1
+    private var quietSince: CFTimeInterval = 0
+    private var pendingTest: Float = 0
+    private var pendingTap: Float = 0, pendingTapSharp: Float = 0  // a hit that came while the engine was starting
+    private let fallback = UIImpactFeedbackGenerator(style: .heavy)  // main thread only
+
+    private init() {
+        dead = !CHHapticEngine.capabilitiesForHardware().supportsHaptics
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in self?.setSuspended(true) }
+        nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { [weak self] _ in self?.setSuspended(false) }
+    }
+
+    /// Every overlay tick: the motors right now (0...1) and the strongest hit since the last tick (0: none).
+    func update(low: Float, high: Float, tap: Float, tapSharpness: Float, gain: Float) {
+        q.async { self.apply(low: low, high: high, tap: tap, tapSharpness: tapSharpness, gain: gain) }
+    }
+
+    /// The launcher's test: a short crash-like rumble.
+    func test(_ k: Float) {
+        q.async { self.pendingTest = max(0.05, k); self.ensureEngine(); self.playPending() }
+    }
+
+    // ---- on q ----
+    private func apply(low: Float, high: Float, tap: Float, tapSharpness: Float, gain: Float) {
+        lastApply = CACurrentMediaTime()
+        // the heavy motor feels deep (low sharpness), the light one like a fine buzz; the curve keeps the road subtle
+        // (k 0.1-0.3: about 0.15-0.25) and crashes strong (k 1: 1)
+        let k = max(low, high * 0.8)
+        let level: Float = k < 0.03 || gain <= 0 ? 0 : min(1, (0.12 + 0.88 * powf(k, 1.5)) * gain)
+        let sharp: Float = low + high > 0.001 ? 0.08 + 0.5 * high / (low + high) : 0.3
+        if dead {
+            if tap > 0.3 && gain > 0 { DispatchQueue.main.async { self.fallback.impactOccurred(intensity: CGFloat(tap)) } }
+            return
+        }
+        if tap > 0.02 && gain > 0 && tap > pendingTap { pendingTap = min(1, tap * gain); pendingTapSharp = tapSharpness }
+        if gain <= 0 { pendingTap = 0 }
+        if level > 0 || pendingTap > 0 { ensureEngine() }
+        guard running, let e = engine else { return }  // a pending hit plays once the engine runs (playPending)
+        do {
+            if level > 0 {
+                quietSince = 0
+                if hum == nil { hum = try makeHum(e) }
+                let params = [CHHapticDynamicParameter(parameterID: .hapticIntensityControl, value: level, relativeTime: 0),
+                              CHHapticDynamicParameter(parameterID: .hapticSharpnessControl, value: sharp, relativeTime: 0)]
+                if !humOn {
+                    try? hum?.sendParameters(params, atTime: CHHapticTimeImmediate)
+                    try hum?.start(atTime: CHHapticTimeImmediate)
+                    humOn = true
+                    lastLevel = -1
+                }
+                if abs(level - lastLevel) > 0.01 || abs(sharp - lastSharp) > 0.02 {
+                    try hum?.sendParameters(params, atTime: CHHapticTimeImmediate)
+                    lastLevel = level
+                    lastSharp = sharp
+                }
+                // no tick for 250 ms (the game thread stalled: a load, a hitch): silent instead of holding a crash's level
+                q.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                    guard let self, self.humOn, CACurrentMediaTime() - self.lastApply > 0.22, self.lastLevel > 0 else { return }
+                    try? self.hum?.sendParameters([CHHapticDynamicParameter(parameterID: .hapticIntensityControl, value: 0, relativeTime: 0)],
+                                                  atTime: CHHapticTimeImmediate)
+                    self.lastLevel = 0
+                }
+            } else if humOn {
+                if lastLevel != 0 {
+                    try hum?.sendParameters([CHHapticDynamicParameter(parameterID: .hapticIntensityControl, value: 0, relativeTime: 0)],
+                                            atTime: CHHapticTimeImmediate)
+                    lastLevel = 0
+                }
+                let t = CACurrentMediaTime()  // silent for a moment (no start / stop clicks), then stopped to save power
+                if quietSince == 0 { quietSince = t } else if t - quietSince > 1.5 {
+                    try hum?.stop(atTime: CHHapticTimeImmediate)
+                    humOn = false
+                    quietSince = 0
+                }
+            }
+        } catch {
+            hum = nil
+            humOn = false
+            lastLevel = -1
+        }
+        playPending()
+        // nothing to play for 10 s (menus, vibration off, a pad): the engine stops; the next level or hit starts it
+        let now = CACurrentMediaTime()
+        if level > 0 || humOn || pendingTap > 0 || pendingTest > 0 { idleSince = 0 }
+        else if idleSince == 0 { idleSince = now }
+        else if now - idleSince > 10, running {
+            engine?.stop(completionHandler: nil)
+            lost()
+            idleSince = 0
+        }
+    }
+
+    private func makeHum(_ e: CHHapticEngine) throws -> CHHapticAdvancedPatternPlayer {
+        // full intensity and no sharpness here: the dynamic parameters scale and shift them every tick
+        let ev = CHHapticEvent(eventType: .hapticContinuous, parameters: [
+            CHHapticEventParameter(parameterID: .hapticIntensity, value: 1),
+            CHHapticEventParameter(parameterID: .hapticSharpness, value: 0)], relativeTime: 0, duration: 30)
+        let p = try e.makeAdvancedPlayer(with: CHHapticPattern(events: [ev], parameters: []))
+        p.loopEnabled = true
+        return p
+    }
+
+    private func ensureEngine() {
+        guard !dead, !suspended, !running, !starting, CACurrentMediaTime() >= nextStart else { return }
+        if engine == nil {
+            do {
+                let e = try CHHapticEngine()
+                e.playsHapticsOnly = true
+                e.isAutoShutdownEnabled = false  // the hum is stopped when quiet; no cold start before every hit
+                e.stoppedHandler = { [weak self] _ in self?.q.async { self?.lost() } }
+                e.resetHandler = { [weak self] in self?.q.async { self?.lost() } }  // players are invalid after a reset
+                engine = e
+            } catch {
+                dead = true
+                return
+            }
+        }
+        starting = true
+        engine?.start { [weak self] error in
+            guard let self else { return }
+            self.q.async {
+                self.starting = false
+                if let error {  // a call, Siri, a server reset: try again later, never give up for the session
+                    self.failures += 1
+                    self.nextStart = CACurrentMediaTime() + min(8, 0.5 * pow(2, Double(self.failures)))
+                    NSLog("rumble: haptic engine start failed (\(self.failures)): \(error)")
+                } else if self.suspended {
+                    self.engine?.stop(completionHandler: nil)
+                } else {
+                    self.failures = 0
+                    self.running = true
+                    self.playPending()
+                }
+            }
+        }
+    }
+
+    private func lost() {
+        running = false
+        starting = false
+        hum = nil
+        humOn = false
+        lastLevel = -1
+    }
+
+    private func setSuspended(_ on: Bool) {
+        q.async {
+            self.suspended = on
+            guard on else { self.failures = 0; self.nextStart = 0; return }
+            try? self.hum?.stop(atTime: CHHapticTimeImmediate)
+            self.engine?.stop(completionHandler: nil)
+            self.lost()
+            self.pendingTap = 0
+        }
+    }
+
+    // the launcher's test and a hit held back while the engine started
+    private func playPending() {
+        guard running, let e = engine else { return }
+        if pendingTest > 0 {
+            let k = pendingTest
+            pendingTest = 0
+            let d = 0.35
+            let events = [
+                CHHapticEvent(eventType: .hapticTransient, parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: k),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.35)], relativeTime: 0),
+                CHHapticEvent(eventType: .hapticContinuous, parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: k),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.12)], relativeTime: 0, duration: d)]
+            let fade = CHHapticParameterCurve(parameterID: .hapticIntensityControl, controlPoints: [
+                .init(relativeTime: 0, value: 1), .init(relativeTime: d * 0.5, value: 0.7), .init(relativeTime: d, value: 0)], relativeTime: 0)
+            try? e.makePlayer(with: CHHapticPattern(events: events, parameterCurves: [fade])).start(atTime: CHHapticTimeImmediate)
+        }
+        if pendingTap > 0.02 {
+            let ev = CHHapticEvent(eventType: .hapticTransient, parameters: [
+                CHHapticEventParameter(parameterID: .hapticIntensity, value: min(1, 0.3 + 0.7 * pendingTap)),
+                CHHapticEventParameter(parameterID: .hapticSharpness, value: pendingTapSharp)], relativeTime: 0)
+            pendingTap = 0
+            try? e.makePlayer(with: CHHapticPattern(events: [ev], parameters: [])).start(atTime: CHHapticTimeImmediate)
+        }
     }
 }

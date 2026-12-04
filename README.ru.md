@@ -9,7 +9,7 @@
 Русский · [English](README.md)
 
 ![iOS 17+](https://img.shields.io/badge/iOS-17%2B-black?style=flat-square&logo=apple)
-![Версия](https://img.shields.io/badge/версия-1.2.12-b3261e?style=flat-square)
+![Версия](https://img.shields.io/badge/версия-1.2.13-b3261e?style=flat-square)
 ![Графика](https://img.shields.io/badge/графика-DXVK%20%E2%86%92%20MoltenVK%20%E2%86%92%20Metal-444?style=flat-square)
 ![Статус](https://img.shields.io/badge/статус-бета-d4a017?style=flat-square)
 
@@ -95,6 +95,7 @@ IPA появится в `build/MafiaII.ipa`.
 
 Все обновления — на странице **«Новости»** в лаунчере. Последние:
 
+- **1.2.13** — управление больше не зависает в машине, вибрация как у геймпада: два мотора и плавный гул дороги.
 - **1.2.12** — вибрация в машине по родной обратной связи руля, мод «Вырезанный контент» (свободная езда, 12 костюмов; по умолчанию выключен). Подробности — в [docs/cut-content.md](docs/cut-content.md).
 - **1.2.11** — вибрация как полноценная отдача Core Haptics, проверка из переключателя.
 - **1.2.10** — вибрация при авариях, чище звук, «Новости» и «Об игре» панелями.
