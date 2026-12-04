@@ -280,6 +280,8 @@ final class LauncherController: UIViewController {
 
     // The port's updates, newest first (shown on the main screen and under НОВОСТИ).
     static let news: [(v: String, ru: [String], en: [String])] = [
+        ("1.2.12", ["Вибрация в машине, как задумано в игре для руля: аварии, удары, тряска на дороге и заносы", "Попадания по герою вибрируют сильнее", "Мод «Вырезанный контент»: свободная езда и 12 костюмов (по умолчанию выключен)"],
+                   ["In-car vibration, the game's own steering-wheel feedback: crashes, impacts, road and skids", "Hits on the player rumble harder", "Cut Content mod: Free Ride and 12 outfits (off by default)"]),
         ("1.2.11", ["Вибрация как у геймпада: плотная отдача через Core Haptics вместо короткого щелчка", "Проверка вибрации: включите её в «Управлении»"],
                    ["Gamepad-like vibration: a full rumble through Core Haptics instead of a short tap", "Vibration test: switch it on under Controls"]),
         ("1.2.10", ["Вибрация при авариях: чем сильнее удар, тем сильнее отдача", "Чище звук: плавный пересчёт частоты 44,1 → 48 кГц и мягкий ограничитель вместо обрезки", "«Новости» и «Об игре» панелями"],
