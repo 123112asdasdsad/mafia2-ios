@@ -125,7 +125,7 @@ endif
 
 SRCS := main.cpp memory.cpp loader.cpp imports.cpp runtime.cpp thread.cpp kernel32.cpp msvcrt.cpp user32.cpp \
         advapi32.cpp misc.cpp d3d9.cpp input.cpp dinput.cpp gamepad.cpp config.cpp watchdog.cpp vulkan_driver.cpp \
-        perf_hint.cpp stubs.cpp dsound.cpp profiler.cpp bf2_imports.cpp m2_imports.cpp m2_script.cpp bink.cpp debug.cpp autoplay.cpp
+        perf_hint.cpp stubs.cpp dsound.cpp profiler.cpp bf2_imports.cpp m2_imports.cpp m2_script.cpp m2_feel.cpp m2_mod_cut.cpp bink.cpp menu_video.cpp debug.cpp autoplay.cpp
 ifneq ($(filter macos ios iossim,$(PLATFORM)),)
 SRCS += apple_weak_tables.cpp apple_bridge.cpp
 endif
@@ -177,6 +177,7 @@ $(OUT)/$(BINARY): $(OBJS)
 endif
 
 $(OUT)/bink.o: CXXFLAGS += $(BINK_FLAGS)
+$(OUT)/menu_video.o: CXXFLAGS += $(BINK_FLAGS)
 
 $(OUT)/%.o: %.cpp guest.h win.h turnip_load.h darwin_compat.h $(RUNTIME)/runtime.h d3d9_gen.inc
 	@mkdir -p $(dir $@)

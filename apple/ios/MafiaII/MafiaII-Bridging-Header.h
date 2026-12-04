@@ -31,5 +31,9 @@ void m2_wheel(int steps);
 int m2_key_state(int scancode);
 void m2_input_to_game(void);
 void m2_release_all(void);
+int m2_rumble_take(void);
+void* m2_menu_video_open(const char* path, int* w, int* h, double* fps);
+int m2_menu_video_frame(void* video, unsigned char* bgra, int stride);
+void m2_menu_video_close(void* video);
 // a frame-rate cap while the phone is hot (0: none)
 void m2_fps_cap(int fps);

@@ -2,6 +2,7 @@
 import UIKit
 import SceneKit
 import CoreMotion
+import AVFoundation
 
 /// The port's credit, handed to the host the way the Android build's SetupActivity does (main.cpp checks it).
 private let credit = strdup("Mafia II Android port by VinTeRuS")
@@ -49,58 +50,80 @@ public func m2IosShowMessage(_ title: UnsafePointer<CChar>, _ text: UnsafePointe
 /// and handed to the host as MAFIA2RE_* environment variables (config.cpp reads those before mafia2re.ini), so they
 /// apply to this start. Returns the language: 0 Russian (pc/sds_ru), 1 English (pc/sds_en).
 ///
-/// Look: a live 3D harbour city at sunset behind everything (LauncherCity, SceneKit, built in code: no game art in
-/// the app), a title on the left with the menu under it, a glass panel that slides in from the right for each
-/// section, quick buttons at the top right and rotating tips at the bottom right. Every label follows the chosen
-/// language at once.
+/// Look: the game's own menus (pause, options). A dim, blurred city behind everything (LauncherCity, built in code:
+/// no game art in the app), black ink strokes behind the titles, upper-case serif items with the chosen one in a
+/// white box, and the options as the game's tables: a name on the left, ◄ value ► on the right, a line about the
+/// chosen row at the bottom, НАЗАД / ПО УМОЛЧАНИЮ in the bottom bar. Every label follows the chosen language at once.
 final class LauncherController: UIViewController {
     var done = false
     private let d = UserDefaults.standard
     private var leaving = false
 
-    static let red = UIColor(red: 0.80, green: 0.12, blue: 0.10, alpha: 1)
-    static let ink = UIColor(red: 0.96, green: 0.93, blue: 0.87, alpha: 1)
-    static let dim = UIColor(red: 0.96, green: 0.93, blue: 0.87, alpha: 0.55)
-    static let gold = UIColor(red: 0.93, green: 0.74, blue: 0.45, alpha: 1)
+    static let ink = UIColor(red: 0.93, green: 0.92, blue: 0.89, alpha: 1)
+    static let dim = UIColor(red: 0.93, green: 0.92, blue: 0.89, alpha: 0.5)
+    static let off = UIColor(red: 0.93, green: 0.92, blue: 0.89, alpha: 0.32)  // the game's greyed rows
+    static let gold = ink  // (kept for older callers)
 
     // ---- language ----
     private var en: Bool { (d.object(forKey: "gameLanguage") as? Int ?? 0) == 1 }
     private func t(_ ru: String, _ en: String) -> String { self.en ? en : ru }
     private var relabels: [() -> Void] = []
     private func bind(_ f: @escaping () -> Void) { relabels.append(f); f() }
-
-    private func languageChanged() {
-        let ui: [UIView] = [left, pill, version] + (panelOpen ? [panel] : [tip])  // the tips stay hidden behind an open panel
-        UIView.animate(withDuration: 0.18, animations: { ui.forEach { $0.alpha = 0 } }) { _ in
+    private func relabelAll() {
+        UIView.transition(with: view, duration: 0.2, options: .transitionCrossDissolve) {
             self.relabels.forEach { $0() }
             self.view.layoutIfNeeded()
-            if !self.rows.isEmpty { self.highlight.frame = self.highlightFrame(self.selected) }
-            UIView.animate(withDuration: 0.35) { ui.forEach { $0.alpha = 1 } }
+            self.placeBox(animated: false)
         }
+    }
+
+    // ---- fonts: serif capitals for menus and titles (the game's), a condensed sans for the tables ----
+    static func serif(_ size: CGFloat) -> UIFont {
+        let base = UIFont.systemFont(ofSize: size, weight: .regular)
+        return UIFont(descriptor: base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor, size: size)
+    }
+    static func table(_ size: CGFloat, _ weight: UIFont.Weight = .regular) -> UIFont {
+        UIFont.systemFont(ofSize: size, weight: weight, width: .condensed)
     }
 
     // ---- views ----
     private let city = LauncherCity(frame: .zero)
-    private let shade = CAGradientLayer()
-    private let left = UIView()
-    private let logo = UIStackView()
-    private let subtitle = UILabel()
-    private var rows: [MenuRow] = []
-    private let highlight = MenuHighlight()
+    private let video = MenuVideoView()  // the game's own menu background, from the player's copy
+    private var music: AVAudioPlayer?
+    private let sideShade = CAGradientLayer()
+    private let blur = UIVisualEffectView(effect: UIBlurEffect(style: .dark))
+    private let veil = UIView()
+    // main menu
+    private let home = UIView()
+    private let titleBanner = InkBanner(seed: 7, trail: true)
+    private let titleLabel = UILabel()
+    private let menuStack = UIStackView()
+    private var items: [UIButton] = []
+    private let box = UIView()  // the white box behind the chosen item
     private var selected = 0
-    private let panel = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
-    private let panelTitle = UILabel()
-    private let panelBody = UIView()
-    private var pages: [UIScrollView] = []
-    private var panelOpen = false
-    private var shownPage = -1
-    private let pill = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
-    private let tip = TipCard()
     private let version = UILabel()
-    private let presetHint = UILabel()
-    private let resHint = UILabel()
+    private let newsFrame = RoughFrame()
+    private let newsTab = InkBanner(seed: 11, trail: false)
+    private let newsTabLabel = UILabel()
+    private let newsBody = UILabel()
+    private let newsTap = UIButton(type: .custom)
+    // a section: the game's options screen
+    private let section = UIView()
+    private let frameView = RoughFrame()
+    private let tabBanner = InkBanner(seed: 3, trail: false)
+    private let tabLabel = UILabel()
+    private var pages: [UIScrollView] = []
+    private var shownPage = -1
+    private let about = UIView()
+    private let descLabel = UILabel()
+    private let backButton = UIButton(type: .custom)
+    private let defaultsButton = UIButton(type: .custom)
+    private var rowsByPage: [[OptionRow]] = []
+    private let tabBar = UIStackView()
+    private var tabButtons: [UIButton] = []
+    private var settingsTab = 0
+    private var focusedRow: OptionRow?
     private let haptic = UISelectionFeedbackGenerator()
-    private var chipsByKey: [String: ChipGroup] = [:]
 
     private static let presetHints = [
         ("Быстро: дальность прорисовки ниже, простые тени, меньше машин. Ровные 60 кадров.",
@@ -118,6 +141,14 @@ final class LauncherController: UIViewController {
         ("1080p: 60 кадров, пока телефон холодный; прогревшись, держит 30–40. В режиме «Авто» темп сразу 40.",
          "1080p: 60 fps while the phone is cool, 30–40 once warm. “Auto” starts at 40."),
     ]
+    private enum Kind {
+        case settings, news, about
+        var title: (String, String) {
+            switch self { case .settings: return ("НАСТРОЙКИ", "SETTINGS"); case .news: return ("НОВОСТИ", "NEWS"); case .about: return ("ОБ ИГРЕ", "ABOUT") }
+        }
+    }
+    private var shownKind: Kind?
+    private static let tabNames = [("ИГРА", "GAME"), ("УПРАВЛЕНИЕ", "CONTROLS"), ("ГРАФИКА", "GRAPHICS")]
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
     override var prefersStatusBarHidden: Bool { true }
@@ -126,454 +157,455 @@ final class LauncherController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
-        city.frame = view.bounds
-        city.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        for v in [city, blur, veil] as [UIView] {
+            v.frame = view.bounds
+            v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.addSubview(v)
+        }
         city.alpha = 0
-        view.addSubview(city)
-        // darker on the left, where the title and the menu are, and at the bottom
-        shade.colors = [UIColor(white: 0, alpha: 0.88).cgColor, UIColor(white: 0, alpha: 0.55).cgColor, UIColor(white: 0, alpha: 0).cgColor]
-        shade.locations = [0, 0.32, 0.62]
-        shade.startPoint = CGPoint(x: 0, y: 0.5)
-        shade.endPoint = CGPoint(x: 1, y: 0.5)
-        view.layer.addSublayer(shade)
+        video.frame = view.bounds
+        video.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        video.alpha = 0
+        view.insertSubview(video, aboveSubview: veil)
+        // darker behind the menu on the left, as the game's title screen
+        sideShade.colors = [UIColor(white: 0, alpha: 0.72).cgColor, UIColor(white: 0, alpha: 0.25).cgColor, UIColor(white: 0, alpha: 0.35).cgColor]
+        sideShade.locations = [0, 0.45, 1]
+        sideShade.startPoint = CGPoint(x: 0, y: 0.5)
+        sideShade.endPoint = CGPoint(x: 1, y: 0.5)
+        view.layer.insertSublayer(sideShade, above: video.layer)
+        veil.backgroundColor = UIColor(white: 0, alpha: 0.22)
+        blur.alpha = 0.82  // the city shows through as soft lights, as the game's blurred scene behind its menus
+        buildHome()
+        buildSection()
+        section.alpha = 0
+        section.isHidden = true
+    }
 
-        buildLeft()
-        buildPanel()
-        buildPill()
-        tip.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(tip)
-        version.font = .systemFont(ofSize: 12, weight: .medium)
+    // ---- the main menu: as the game's pause menu ----
+    private func buildHome() {
+        home.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(home)
+        titleBanner.translatesAutoresizingMaskIntoConstraints = false
+        home.addSubview(titleBanner)
+        titleLabel.attributedText = NSAttributedString(string: "MAFIA II", attributes: [.kern: 4, .font: Self.serif(34), .foregroundColor: Self.ink])
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        home.addSubview(titleLabel)
+
+        box.backgroundColor = Self.ink
+        home.addSubview(box)
+        menuStack.axis = .vertical
+        menuStack.alignment = .leading
+        menuStack.spacing = 4
+        menuStack.translatesAutoresizingMaskIntoConstraints = false
+        home.addSubview(menuStack)
+        let names = [("ИГРАТЬ", "PLAY"), ("НАСТРОЙКИ", "SETTINGS"), ("НОВОСТИ", "NEWS"), ("ОБ ИГРЕ", "ABOUT")]
+        for (i, n) in names.enumerated() {
+            let b = UIButton(type: .custom)
+            b.titleLabel?.font = Self.serif(i == 0 ? 27 : 23)
+            b.contentHorizontalAlignment = .left
+            b.contentEdgeInsets = UIEdgeInsets(top: 4, left: 14, bottom: 4, right: 18)
+            bind { [unowned self, unowned b] in b.setTitle(t(n.0, n.1), for: .normal); b.sizeToFit() }
+            b.addAction(UIAction { [weak self] _ in self?.tapItem(i) }, for: .touchUpInside)
+            b.addAction(UIAction { [weak self] _ in self?.select(i, animated: true) }, for: .touchDown)
+            items.append(b)
+            menuStack.addArrangedSubview(b)
+        }
+
+        // the news on the right: what the latest update brought (all of them under НОВОСТИ)
+        for v in [newsFrame, newsTab, newsTabLabel, newsBody, newsTap] as [UIView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            home.addSubview(v)
+        }
+        newsBody.numberOfLines = 0
+        newsTap.addAction(UIAction { [weak self] _ in self?.select(2, animated: true); self?.tapItem(2) }, for: .touchUpInside)
+        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        bind { [unowned self] in
+            newsTabLabel.attributedText = NSAttributedString(string: t("НОВОЕ В \(v)", "NEW IN \(v)"), attributes: [.kern: 1.2, .font: Self.serif(19), .foregroundColor: Self.ink])
+            let latest = Self.news.first!
+            let body = NSMutableAttributedString()
+            for line in (en ? latest.en : latest.ru) {
+                body.append(NSAttributedString(string: "▪︎  " + line + "\n", attributes: [.font: Self.table(15), .foregroundColor: Self.ink,
+                                                                                         .paragraphStyle: Self.listStyle]))
+            }
+            body.append(NSAttributedString(string: t("Все обновления — в разделе «Новости»", "Every update is under News"),
+                                           attributes: [.font: Self.table(12), .foregroundColor: Self.dim]))
+            newsBody.attributedText = body
+        }
+
+        version.font = Self.table(12, .medium)
         version.textColor = Self.dim
         version.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(version)
-        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        bind { [unowned self] in version.text = t("Порт Mafia II • версия \(v)", "Mafia II Port • version \(v)") }
-        bind { [unowned self] in
-            tip.tips = [
-                (t("Добро пожаловать в Empire Bay", "Welcome to Empire Bay"), t("Город 1940-х ждёт. Нажмите «Играть».", "The city of the 1940s awaits. Tap Play."), "building.2.fill"),
-                (t("Ровные 60 кадров", "A steady 60 fps"), t("Пресет «Быстро» и 540p держат 60 кадров в городе.", "The Fast preset at 540p keeps 60 fps in the city."), "speedometer"),
-                (t("Взлом замков", "Lockpicking"), t("Во время взлома появятся кнопки: вверх, вниз, зафиксировать.", "While picking a lock, up / down / set buttons appear."), "lock.open.fill"),
-                (t("Мини-карта", "Minimap"), t("Карта и спидометр могут стоять слева вверху: раздел «Управление».", "Map and speedometer can sit at the top left: see Controls."), "map.fill"),
-            ]
-        }
+        bind { [unowned self] in version.text = t("iOS-порт: dedsec   •   версия \(v)", "iOS port: dedsec   •   version \(v)") }
 
         let g = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            left.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 18),
-            left.topAnchor.constraint(equalTo: g.topAnchor, constant: 6),
-            left.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -30),
-            left.widthAnchor.constraint(equalTo: g.widthAnchor, multiplier: 0.36),
-            version.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 20),
-            version.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -6),
-            panel.leadingAnchor.constraint(equalTo: left.trailingAnchor, constant: 22),
-            panel.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -12),
-            panel.topAnchor.constraint(equalTo: pill.bottomAnchor, constant: 10),
-            panel.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -8),
-            pill.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -12),
-            pill.topAnchor.constraint(equalTo: g.topAnchor, constant: 8),
-            pill.heightAnchor.constraint(equalToConstant: 44),
-            tip.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -12),
-            tip.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -8),
-            tip.widthAnchor.constraint(equalToConstant: 330),
-            tip.heightAnchor.constraint(equalToConstant: 84),
+            home.leadingAnchor.constraint(equalTo: g.leadingAnchor), home.trailingAnchor.constraint(equalTo: g.trailingAnchor),
+            home.topAnchor.constraint(equalTo: g.topAnchor), home.bottomAnchor.constraint(equalTo: g.bottomAnchor),
+            titleBanner.leadingAnchor.constraint(equalTo: home.leadingAnchor, constant: 6),
+            titleBanner.topAnchor.constraint(equalTo: home.topAnchor, constant: 22),
+            titleBanner.widthAnchor.constraint(equalToConstant: 330), titleBanner.heightAnchor.constraint(equalToConstant: 56),
+            titleLabel.leadingAnchor.constraint(equalTo: titleBanner.leadingAnchor, constant: 30),
+            titleLabel.centerYAnchor.constraint(equalTo: titleBanner.centerYAnchor, constant: -1),
+            menuStack.leadingAnchor.constraint(equalTo: home.leadingAnchor, constant: 22),
+            menuStack.bottomAnchor.constraint(equalTo: home.bottomAnchor, constant: -34),
+            newsFrame.trailingAnchor.constraint(equalTo: home.trailingAnchor, constant: -26),
+            newsFrame.widthAnchor.constraint(equalTo: home.widthAnchor, multiplier: 0.40),
+            newsFrame.topAnchor.constraint(equalTo: home.topAnchor, constant: 58),
+            newsFrame.bottomAnchor.constraint(lessThanOrEqualTo: home.bottomAnchor, constant: -40),
+            newsTab.leadingAnchor.constraint(equalTo: newsFrame.leadingAnchor, constant: -6),
+            newsTab.bottomAnchor.constraint(equalTo: newsFrame.topAnchor, constant: 12),
+            newsTab.heightAnchor.constraint(equalToConstant: 40),
+            newsTab.widthAnchor.constraint(equalTo: newsTabLabel.widthAnchor, constant: 44),
+            newsTabLabel.leadingAnchor.constraint(equalTo: newsTab.leadingAnchor, constant: 20),
+            newsTabLabel.centerYAnchor.constraint(equalTo: newsTab.centerYAnchor),
+            newsBody.leadingAnchor.constraint(equalTo: newsFrame.leadingAnchor, constant: 18),
+            newsBody.trailingAnchor.constraint(equalTo: newsFrame.trailingAnchor, constant: -18),
+            newsBody.topAnchor.constraint(equalTo: newsFrame.topAnchor, constant: 24),
+            newsFrame.bottomAnchor.constraint(equalTo: newsBody.bottomAnchor, constant: 16),
+            newsTap.leadingAnchor.constraint(equalTo: newsTab.leadingAnchor), newsTap.trailingAnchor.constraint(equalTo: newsFrame.trailingAnchor),
+            newsTap.topAnchor.constraint(equalTo: newsTab.topAnchor), newsTap.bottomAnchor.constraint(equalTo: newsFrame.bottomAnchor),
+            version.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -18),
+            version.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -8),
         ])
-        bind { [unowned self] in updateHints(animated: false) }
-        bind { [unowned self] in
-            let titles = [("Настройки", "Settings"), ("Управление", "Controls"), ("Графика", "Graphics"), ("Об игре", "About")]
-            if shownPage >= 0 { panelTitle.text = t(titles[shownPage].0, titles[shownPage].1) }
-        }
-        panel.alpha = 0
+        paintItems()
     }
 
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        shade.frame = view.bounds
-        CATransaction.commit()
-        if !rows.isEmpty, highlight.layer.animationKeys() == nil { highlight.frame = highlightFrame(selected) }
+    private static let listStyle: NSParagraphStyle = {
+        let p = NSMutableParagraphStyle()
+        p.paragraphSpacing = 5
+        p.headIndent = 18
+        return p
+    }()
+
+    // The port's updates, newest first (shown on the main screen and under НОВОСТИ).
+    static let news: [(v: String, ru: [String], en: [String])] = [
+        ("1.2.8", ["Вибрация как у геймпада: выстрелы, удары, аварии", "Новый лаунчер в стиле меню игры: фон и музыка из вашей копии", "Новости и настройки с вкладками"],
+                  ["Gamepad-style vibration: shots, hits, crashes", "A new launcher in the game's menu style: background and music from your copy", "News, and settings in tabs"]),
+        ("1.2.7", ["Спидометр стоит справа от мини-карты"], ["The speedometer sits right of the minimap"]),
+        ("1.2.6", ["Персонаж больше не бежит сам и камера не улетает: потерянные касания и клавиши восстанавливаются",
+                   "Статистика больше не закрывает мини-карту", "Стик отпускается при посадке в машину"],
+                  ["No more running on alone or a flying camera: lost touches and keys recover", "The stats no longer cover the minimap", "The stick lets go while getting into a car"]),
+        ("1.2.5", ["Карта: перетаскивание, щипок для масштаба, двойной тап ставит метку", "Кнопки из таблицы клавиш самой игры: «Разбить», «Убрать оружие», «Шаг»"],
+                  ["Map: drag, pinch to zoom, double tap sets a marker", "Buttons from the game's own key table: Break, Holster, Walk"]),
+        ("1.2.3", ["Кнопки взлома замков машин", "Мини-карта слева вверху"], ["Lockpick buttons for car locks", "The minimap at the top left"]),
+        ("1.2.2", ["Кнопки взлома дверных замков"], ["Lockpick buttons for door locks"]),
+        ("1.2.1", ["Тени быстрее: в городе на четверть меньше нагрузки"], ["Faster shadows: a quarter less load in the city"]),
+    ]
+
+    private func paintItems() {
+        for (k, b) in items.enumerated() {
+            b.setTitleColor(k == selected ? .black : Self.ink, for: .normal)
+            b.setTitleColor(k == selected ? .black : .white, for: .highlighted)
+        }
     }
 
-    // ---- left: title and menu ----
-    private func buildLeft() {
-        left.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(left)
-        let big = Self.condensed(62, .black)
-        let mafia = UILabel()
-        mafia.text = "MAFIA"
-        mafia.font = big
-        mafia.textColor = Self.ink
-        let two = UILabel()
-        two.text = "II"
-        two.font = big
-        two.textColor = Self.ink
-        two.textAlignment = .center
-        two.backgroundColor = Self.red
-        two.layer.cornerRadius = 3
-        two.clipsToBounds = true
-        two.widthAnchor.constraint(equalToConstant: 58).isActive = true
-        for l in [mafia, two] {
-            l.layer.shadowColor = UIColor.black.cgColor
-            l.layer.shadowOpacity = 0.7
-            l.layer.shadowRadius = 12
-            l.layer.shadowOffset = .zero
+    private func placeBox(animated: Bool) {
+        guard selected < items.count else { return }
+        home.layoutIfNeeded()
+        let b = items[selected]
+        let f = b.convert(b.bounds, to: home).insetBy(dx: -2, dy: 1)
+        if animated {
+            UIView.animate(withDuration: 0.42, delay: 0, usingSpringWithDamping: 0.78, initialSpringVelocity: 0.4, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                self.box.frame = f
+            }
+        } else {
+            box.frame = f
         }
-        logo.axis = .horizontal
-        logo.spacing = 10
-        logo.alignment = .center
-        logo.addArrangedSubview(mafia)
-        logo.addArrangedSubview(two)
-        logo.translatesAutoresizingMaskIntoConstraints = false
-        left.addSubview(logo)
-        subtitle.attributedText = NSAttributedString(string: "———   EMPIRE BAY • 1945   ———", attributes: [
-            .kern: 3.2, .font: UIFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: Self.ink.withAlphaComponent(0.8)])
-        subtitle.translatesAutoresizingMaskIntoConstraints = false
-        left.addSubview(subtitle)
-
-        let menu = UIStackView()
-        menu.axis = .vertical
-        menu.spacing = 2
-        menu.translatesAutoresizingMaskIntoConstraints = false
-        left.addSubview(highlight)
-        left.addSubview(menu)
-        let items: [(String, String, String)] = [("ИГРАТЬ", "PLAY", "play.fill"), ("НАСТРОЙКИ", "SETTINGS", "gearshape.fill"),
-                                                 ("УПРАВЛЕНИЕ", "CONTROLS", "gamecontroller.fill"), ("ГРАФИКА", "GRAPHICS", "display"),
-                                                 ("ОБ ИГРЕ", "ABOUT", "info.circle")]
-        for (i, it) in items.enumerated() {
-            let r = MenuRow(icon: it.2, big: i == 0)
-            bind { [unowned self, unowned r] in r.title = t(it.0, it.1) }
-            r.addAction(UIAction { [weak self] _ in self?.tapRow(i) }, for: .touchUpInside)
-            rows.append(r)
-            menu.addArrangedSubview(r)
-            r.heightAnchor.constraint(equalToConstant: i == 0 ? 50 : 40).isActive = true
-        }
-        rows[0].isOn = true
-        NSLayoutConstraint.activate([
-            logo.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 4),
-            logo.topAnchor.constraint(equalTo: left.topAnchor, constant: 8),
-            subtitle.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 4),
-            subtitle.topAnchor.constraint(equalTo: logo.bottomAnchor, constant: 4),
-            menu.leadingAnchor.constraint(equalTo: left.leadingAnchor),
-            menu.trailingAnchor.constraint(equalTo: left.trailingAnchor),
-            menu.topAnchor.constraint(greaterThanOrEqualTo: subtitle.bottomAnchor, constant: 14),
-            menu.bottomAnchor.constraint(equalTo: left.bottomAnchor),
-        ])
     }
 
-    private func highlightFrame(_ i: Int) -> CGRect {
-        let r = rows[i]
-        return r.convert(r.bounds, to: left)
-    }
-
-    private func tapRow(_ i: Int) {
-        haptic.selectionChanged()
-        if i == 0 {
-            moveHighlight(to: 0)
-            closePanel()
-            start()
-            return
-        }
-        if panelOpen && shownPage == i - 1 {  // the same section again: back to the city
-            moveHighlight(to: 0)
-            closePanel()
-            return
-        }
-        moveHighlight(to: i)
-        openPanel(page: i - 1)
-    }
-
-    private func moveHighlight(to i: Int) {
+    private func select(_ i: Int, animated: Bool) {
+        guard i != selected else { return }
         selected = i
-        for (k, r) in rows.enumerated() { r.isOn = k == i }
-        UIView.animate(withDuration: 0.5, delay: 0, usingSpringWithDamping: 0.75, initialSpringVelocity: 0.4, options: [.allowUserInteraction]) {
-            self.highlight.frame = self.highlightFrame(i)
-        }
-        highlight.pulse()
+        haptic.selectionChanged()
+        paintItems()
+        placeBox(animated: animated)
     }
 
-    // ---- the panel on the right ----
-    private func buildPanel() {
-        panel.translatesAutoresizingMaskIntoConstraints = false
-        panel.layer.cornerRadius = 22
-        panel.layer.cornerCurve = .continuous
-        panel.clipsToBounds = true
-        panel.layer.borderWidth = 0.6
-        panel.layer.borderColor = UIColor(white: 1, alpha: 0.14).cgColor
-        view.addSubview(panel)
-        let tint = UIView()
-        tint.backgroundColor = UIColor(red: 0.06, green: 0.04, blue: 0.035, alpha: 0.55)
-        tint.frame = panel.bounds
-        tint.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        panel.contentView.addSubview(tint)
-        let bar = UIView()
-        bar.backgroundColor = Self.red
-        bar.translatesAutoresizingMaskIntoConstraints = false
-        panel.contentView.addSubview(bar)
-        panelTitle.font = Self.condensed(22, .bold)
-        panelTitle.textColor = Self.ink
-        panelTitle.translatesAutoresizingMaskIntoConstraints = false
-        panel.contentView.addSubview(panelTitle)
-        let close = UIButton(type: .system)
-        close.setImage(UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .bold)), for: .normal)
-        close.tintColor = Self.dim
-        close.translatesAutoresizingMaskIntoConstraints = false
-        close.addAction(UIAction { [weak self] _ in self?.moveHighlight(to: 0); self?.closePanel() }, for: .touchUpInside)
-        panel.contentView.addSubview(close)
-        panelBody.translatesAutoresizingMaskIntoConstraints = false
-        panelBody.clipsToBounds = true
-        panel.contentView.addSubview(panelBody)
+    private func tapItem(_ i: Int) {
+        select(i, animated: true)
+        switch i {
+        case 0: start()
+        case 1: openSection(.settings)
+        case 2: openSection(.news)
+        default: openSection(.about)
+        }
+    }
+
+
+    // ---- a section: the game's options screen ----
+    private func buildSection() {
+        section.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(section)
+        frameView.translatesAutoresizingMaskIntoConstraints = false
+        section.addSubview(frameView)
+        tabBanner.translatesAutoresizingMaskIntoConstraints = false
+        section.addSubview(tabBanner)
+        tabLabel.translatesAutoresizingMaskIntoConstraints = false
+        section.addSubview(tabLabel)
+        descLabel.font = Self.table(13)
+        descLabel.textColor = Self.dim
+        descLabel.numberOfLines = 2
+        descLabel.translatesAutoresizingMaskIntoConstraints = false
+        section.addSubview(descLabel)
+        for (b, name, act) in [(backButton, ("НАЗАД", "BACK"), #selector(back)), (defaultsButton, ("ПО УМОЛЧАНИЮ", "DEFAULTS"), #selector(resetPage))] {
+            b.titleLabel?.font = Self.serif(15)
+            b.setTitleColor(Self.ink, for: .normal)
+            b.setTitleColor(.white, for: .highlighted)
+            b.contentEdgeInsets = UIEdgeInsets(top: 8, left: 6, bottom: 8, right: 10)
+            b.translatesAutoresizingMaskIntoConstraints = false
+            bind { [unowned self, unowned b] in b.setTitle("▪︎  " + t(name.0, name.1), for: .normal) }
+            b.addTarget(self, action: act, for: .touchUpInside)
+            section.addSubview(b)
+        }
+        let g = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            bar.leadingAnchor.constraint(equalTo: panel.contentView.leadingAnchor, constant: 18),
-            bar.centerYAnchor.constraint(equalTo: panelTitle.centerYAnchor),
-            bar.widthAnchor.constraint(equalToConstant: 4), bar.heightAnchor.constraint(equalToConstant: 22),
-            panelTitle.leadingAnchor.constraint(equalTo: bar.trailingAnchor, constant: 10),
-            panelTitle.topAnchor.constraint(equalTo: panel.contentView.topAnchor, constant: 14),
-            close.trailingAnchor.constraint(equalTo: panel.contentView.trailingAnchor, constant: -10),
-            close.centerYAnchor.constraint(equalTo: panelTitle.centerYAnchor),
-            close.widthAnchor.constraint(equalToConstant: 36), close.heightAnchor.constraint(equalToConstant: 36),
-            panelBody.leadingAnchor.constraint(equalTo: panel.contentView.leadingAnchor),
-            panelBody.trailingAnchor.constraint(equalTo: panel.contentView.trailingAnchor),
-            panelBody.topAnchor.constraint(equalTo: panelTitle.bottomAnchor, constant: 8),
-            panelBody.bottomAnchor.constraint(equalTo: panel.contentView.bottomAnchor),
+            section.leadingAnchor.constraint(equalTo: g.leadingAnchor), section.trailingAnchor.constraint(equalTo: g.trailingAnchor),
+            section.topAnchor.constraint(equalTo: g.topAnchor), section.bottomAnchor.constraint(equalTo: g.bottomAnchor),
+            frameView.leadingAnchor.constraint(equalTo: section.leadingAnchor, constant: 28),
+            frameView.trailingAnchor.constraint(equalTo: section.trailingAnchor, constant: -28),
+            frameView.topAnchor.constraint(equalTo: section.topAnchor, constant: 44),
+            frameView.bottomAnchor.constraint(equalTo: section.bottomAnchor, constant: -44),
+            tabBanner.leadingAnchor.constraint(equalTo: frameView.leadingAnchor, constant: -6),
+            tabBanner.bottomAnchor.constraint(equalTo: frameView.topAnchor, constant: 14),
+            tabBanner.heightAnchor.constraint(equalToConstant: 46),
+            tabBanner.widthAnchor.constraint(equalTo: tabLabel.widthAnchor, constant: 48),
+            tabLabel.leadingAnchor.constraint(equalTo: tabBanner.leadingAnchor, constant: 22),
+            tabLabel.centerYAnchor.constraint(equalTo: tabBanner.centerYAnchor),
+            descLabel.leadingAnchor.constraint(equalTo: frameView.leadingAnchor, constant: 20),
+            descLabel.trailingAnchor.constraint(equalTo: frameView.trailingAnchor, constant: -20),
+            descLabel.bottomAnchor.constraint(equalTo: frameView.bottomAnchor, constant: -10),
+            backButton.leadingAnchor.constraint(equalTo: frameView.leadingAnchor, constant: -6),
+            backButton.topAnchor.constraint(equalTo: frameView.bottomAnchor, constant: 4),
+            defaultsButton.centerXAnchor.constraint(equalTo: section.centerXAnchor),
+            defaultsButton.centerYAnchor.constraint(equalTo: backButton.centerYAnchor),
+        ])
+        bind { [unowned self] in
+            if let k = shownKind { setTab(k.title) }
+        }
+
+        // the settings' tabs, as the game's ◄ ПЕШКОМ | ЗА РУЛЕМ ► bar
+        tabBar.distribution = .fillEqually
+        tabBar.spacing = 0
+        tabBar.translatesAutoresizingMaskIntoConstraints = false
+        section.addSubview(tabBar)
+        for (i, n) in Self.tabNames.enumerated() {
+            let b = UIButton(type: .custom)
+            b.titleLabel?.font = Self.serif(17)
+            bind { [unowned self, unowned b] in b.setTitle(t(n.0, n.1), for: .normal) }
+            b.addAction(UIAction { [weak self] _ in self?.showTab(i) }, for: .touchUpInside)
+            tabButtons.append(b)
+            tabBar.addArrangedSubview(b)
+        }
+        NSLayoutConstraint.activate([
+            tabBar.leadingAnchor.constraint(equalTo: frameView.leadingAnchor, constant: 14),
+            tabBar.trailingAnchor.constraint(equalTo: frameView.trailingAnchor, constant: -14),
+            tabBar.topAnchor.constraint(equalTo: frameView.topAnchor, constant: 16),
+            tabBar.heightAnchor.constraint(equalToConstant: 32),
         ])
 
         // settings: screen, frames, language, start
         let set = page()
-        chips(set, ("Язык игры", "Game language"), key: "gameLanguage", [("Русский", "Русский"), ("English", "English")],
-              icons: ["textformat", "textformat.abc"], def: 0) { [weak self] in self?.languageChanged() }
-        chips(set, ("Кадр", "Frame"), key: "screenMode", [("Широкий", "Wide"), ("16:9 с полями", "16:9 bars"), ("Растянуть", "Stretch")], def: 0)
-        chips(set, ("Кадры в секунду", "Frame rate"), key: "fpsLimit5", [("Авто", "Auto"), ("30", "30"), ("40", "40"), ("60", "60"), ("∞", "∞")], def: 0)
+        choice(set, ("Язык игры", "Game language"), key: "gameLanguage", [("Русский", "Русский"), ("English", "English")], def: 0,
+               sub: ("Язык текста и озвучки игры", "The game's text and voice language")) { [weak self] in self?.relabelAll() }
+        choice(set, ("Кадр", "Frame"), key: "screenMode", [("Широкий", "Wide"), ("16:9 с полями", "16:9 bars"), ("Растянуть", "Stretch")], def: 0,
+               sub: ("Широкий: весь экран с более широким обзором", "Wide: the whole screen with a wider view"))
+        choice(set, ("Кадры в секунду", "Frame rate"), key: "fpsLimit5", [("Авто", "Auto"), ("30", "30"), ("40", "40"), ("60", "60"), ("∞", "∞")], def: 0,
+               sub: ("Авто: 60, а при 1080p сразу 40", "Auto: 60, and 40 right away at 1080p"))
         toggle(set, ("Ровный темп", "Steady pace"), sub: ("60 / 40 / 30 по нагрузке и нагреву", "60 / 40 / 30 by load and heat"), key: "fpsStable", def: true)
         toggle(set, ("Снижать кадры при нагреве", "Lower the rate when hot"), sub: ("Телефон дольше остаётся холодным", "Keeps the phone cooler for longer"), key: "thermalCap", def: true)
-        toggle(set, ("Счётчик кадров", "Frame counter"), sub: ("FPS, нагрузка и температура сверху слева", "FPS, load and heat at the top left"), key: "stats", def: true)
+        toggle(set, ("Счётчик кадров", "Frame counter"), sub: ("FPS, нагрузка и температура вверху экрана", "FPS, load and heat at the top of the screen"), key: "stats", def: true)
         toggle(set, ("Пропускать заставки", "Skip intro logos"), sub: ("Логотипы NVIDIA и 2K при старте", "NVIDIA and 2K logos at start"), key: "skipLogos", def: true)
+        toggle(set, ("Музыка в меню", "Menu music"), sub: ("Тема главного меню из вашей копии игры", "The title theme from your copy of the game"), key: "launcherMusic", def: true) { [weak self] on in
+            self?.setMusic(on)
+        }
 
         let ctl = page()
-        chips(ctl, ("В машине", "In the car"), key: "carControl", [("Джойстик", "Stick"), ("Кнопки", "Buttons")], icons: ["circle.circle", "square.grid.2x2.fill"], def: 0)
-        chips(ctl, ("Мини-карта", "Minimap"), key: "radarCorner", [("Справа внизу", "Bottom right"), ("Слева вверху", "Top left")], def: 1)
+        choice(ctl, ("В машине", "In the car"), key: "carControl", [("Джойстик", "Stick"), ("Кнопки", "Buttons")], def: 0,
+               sub: ("Руль стиком или кнопками влево / вправо и педалями", "Steer with the stick or with left / right buttons and pedals"))
+        choice(ctl, ("Мини-карта", "Minimap"), key: "radarCorner", [("Справа внизу", "Bottom right"), ("Слева вверху", "Top left")], def: 1,
+               sub: ("Слева вверху спидометр встаёт справа от карты", "At the top left the speedometer sits right of the map"))
+        toggle(ctl, ("Вибрация", "Vibration"), sub: ("Отдача, удары и столкновения, как у геймпада", "Recoil, hits and crashes, as on a gamepad"), key: "vibration", def: true)
         toggle(ctl, ("Контекстные кнопки", "Context buttons"), sub: ("«Действие» и «Сесть» только когда доступны", "“Action” and “Enter” only when available"), key: "contextActions", def: true)
-        toggle(ctl, ("Подписи под кнопками", "Button labels"), sub: nil, key: "labels", def: true)
-        slider(ctl, ("Размер кнопок", "Button size"), key: "btnScale", min: 0.8, max: 1.4, def: 1.0, format: "×%.2f")
-        slider(ctl, ("Чувствительность камеры", "Camera sensitivity"), key: "camGain", min: 0.4, max: 2.5, def: 1.0, format: "×%.1f")
-        slider(ctl, ("Яркость кнопок", "Button opacity"), key: "opacity", min: 0.25, max: 1.0, def: 0.6, format: "%.0f%%", scale: 100)
+        toggle(ctl, ("Подписи под кнопками", "Button labels"), sub: ("Название под каждой кнопкой", "A name under every button"), key: "labels", def: true)
+        slider(ctl, ("Размер кнопок", "Button size"), key: "btnScale", min: 0.8, max: 1.4, step: 0.1, def: 1.0, format: "×%.1f")
+        slider(ctl, ("Чувствительность камеры", "Camera sensitivity"), key: "camGain", min: 0.4, max: 2.5, step: 0.1, def: 1.0, format: "×%.1f")
+        slider(ctl, ("Яркость кнопок", "Button opacity"), key: "opacity", min: 0.25, max: 1.0, step: 0.05, def: 0.6, format: "%.0f%%", scale: 100)
         toggle(ctl, ("Инверсия камеры", "Invert camera"), sub: ("По вертикали", "Vertical"), key: "invertY", def: false)
         toggle(ctl, ("Бег у края стика", "Run at the stick's edge"), sub: ("Отклоните стик до упора, чтобы бежать", "Push the stick all the way to run"), key: "autoRun", def: true)
 
         let gfx = page()
-        chips(gfx, ("Пресет", "Preset"), key: "preset", [("Быстро", "Fast"), ("Баланс", "Balanced"), ("Красиво", "Beautiful")],
-              icons: ["hare.fill", "scalemass.fill", "sparkles"], def: 0) { [weak self] in self?.updateHints(animated: true); self?.refreshPill() }
-        hintLabel(gfx, presetHint)
-        chips(gfx, ("Разрешение", "Resolution"), key: "resolution", [("540p", "540p"), ("720p", "720p"), ("1080p", "1080p")], def: 0) { [weak self] in self?.updateHints(animated: true) }
-        hintLabel(gfx, resHint)
+        choice(gfx, ("Пресет", "Preset"), key: "preset", [("Быстро", "Fast"), ("Баланс", "Balanced"), ("Красиво", "Beautiful")], def: 0,
+               subFn: { [unowned self] in let p = min(2, max(0, d.object(forKey: "preset") as? Int ?? 0)); return t(Self.presetHints[p].0, Self.presetHints[p].1) })
+        choice(gfx, ("Разрешение", "Resolution"), key: "resolution", [("540p", "540p"), ("720p", "720p"), ("1080p", "1080p")], def: 0,
+               subFn: { [unowned self] in let r = min(2, max(0, d.object(forKey: "resolution") as? Int ?? 0)); return t(Self.resHints[r].0, Self.resHints[r].1) })
+        choice(gfx, ("Текстуры", "Textures"), key: "textureSave", [("Экономия памяти", "Save memory"), ("Полные", "Full")], def: 0,
+               sub: ("Экономия: текстуры от 1024 пикселей на уровень меньше. При 540p и 720p разницы почти не видно, а памяти уходит заметно меньше",
+                     "Save: textures of 1024 pixels and up one level smaller. At 540p and 720p it hardly shows, and it takes much less memory"))
         toggle(gfx, ("Быстрые тени", "Fast shadows"), sub: ("Меньше нагрузка на видеокарту, края теней грубее", "Less GPU load, rougher shadow edges"), key: "fastShadows", def: false)
 
-        let about = page()
+        let nw = page()
+        let list = UILabel()
+        list.numberOfLines = 0
+        bind { [unowned self] in
+            let s = NSMutableAttributedString()
+            for (k, n) in Self.news.enumerated() {
+                s.append(NSAttributedString(string: (k == 0 ? "" : "\n") + t("Версия ", "Version ") + n.v + "\n", attributes: [.font: Self.serif(20), .foregroundColor: Self.ink]))
+                for line in (en ? n.en : n.ru) {
+                    s.append(NSAttributedString(string: "▪︎  " + line + "\n", attributes: [.font: Self.table(15), .foregroundColor: Self.ink, .paragraphStyle: Self.listStyle]))
+                }
+            }
+            list.attributedText = s
+        }
+        stackOf(nw).addArrangedSubview(list)
+
+        let ab = page()
         let text = UILabel()
         text.numberOfLines = 0
-        text.font = .systemFont(ofSize: 13)
+        text.font = Self.table(16)
         text.textColor = Self.ink
         bind { [unowned self] in
-            text.text = t("Mafia II, перенесённая на iPhone: оригинальный код игры перекомпилирован из вашей копии GOG, графика идёт через DXVK, MoltenVK и Metal.\n\nНужна ваша собственная копия игры. Файлы игры в приложение не входят.",
-                          "Mafia II brought to the iPhone: the game's original code recompiled from your GOG copy, graphics through DXVK, MoltenVK and Metal.\n\nYour own copy of the game is needed. No game files come with the app.")
+            text.text = t("Mafia II на iPhone: оригинальный код игры перекомпилирован из вашей копии GOG, графика идёт через DXVK, MoltenVK и Metal.\n\nНужна ваша собственная копия игры. Файлы игры в приложение не входят.",
+                          "Mafia II on the iPhone: the game's original code recompiled from your GOG copy, graphics through DXVK, MoltenVK and Metal.\n\nYour own copy of the game is needed. No game files come with the app.")
         }
-        stackOf(about).addArrangedSubview(text)
+        stackOf(ab).addArrangedSubview(text)
+        let author = UILabel()
+        author.numberOfLines = 0
+        bind { [unowned self] in
+            let s = NSMutableAttributedString(string: t("iOS-порт: dedsec\n", "iOS port: dedsec\n"), attributes: [.font: Self.serif(22), .foregroundColor: Self.ink])
+            s.append(NSAttributedString(string: t("Сенсорное управление, лаунчер, вибрация, автоприцел, мини-карта и спидометр, оптимизация под iPhone.",
+                                                  "Touch controls, launcher, vibration, auto-aim, minimap and speedometer, iPhone optimisation."),
+                                        attributes: [.font: Self.table(15), .foregroundColor: Self.ink]))
+            author.attributedText = s
+        }
+        stackOf(ab).addArrangedSubview(author)
+        // the base the iOS port is built on, credited as its author asks
         let credit = UILabel()
-        credit.text = "Mafia II Android port by VinTeRuS"
-        credit.font = .systemFont(ofSize: 12, weight: .semibold)
-        credit.textColor = Self.gold
-        stackOf(about).addArrangedSubview(credit)
+        credit.numberOfLines = 0
+        credit.font = Self.table(12)
+        credit.textColor = Self.dim
+        bind { [unowned self] in credit.text = t("Основано на mafia2-re — Mafia II Android port by VinTeRuS", "Based on mafia2-re — Mafia II Android port by VinTeRuS") }
+        stackOf(ab).addArrangedSubview(credit)
+        rowsByPage = pages.map { p in stackOf(p).arrangedSubviews.compactMap { $0 as? OptionRow } }
         for p in pages { p.isHidden = true }
     }
 
-    private func openPanel(page i: Int) {
-        let titles = [("Настройки", "Settings"), ("Управление", "Controls"), ("Графика", "Graphics"), ("Об игре", "About")]
-        panelTitle.text = t(titles[i].0, titles[i].1)
-        let old = shownPage >= 0 ? pages[shownPage] : nil
+    private func setTab(_ n: (String, String)) {
+        tabLabel.attributedText = NSAttributedString(string: t(n.0, n.1), attributes: [.kern: 1.5, .font: Self.serif(23), .foregroundColor: Self.ink])
+    }
+
+    // pages: 0..2 the settings' tabs, 3 news, 4 about
+    private func showPage(_ i: Int) {
         shownPage = i
-        let new = pages[i]
-        new.isHidden = false
-        new.contentOffset = .zero
-        if let old, old !== new {
-            new.alpha = 0
-            new.transform = CGAffineTransform(translationX: 0, y: 18)
-            UIView.animate(withDuration: 0.35) { old.alpha = 0 } completion: { _ in if old !== self.pages[self.shownPage] { old.isHidden = true }; old.alpha = 1 }
-            UIView.animate(withDuration: 0.45, delay: 0.08, usingSpringWithDamping: 0.85, initialSpringVelocity: 0.2, options: []) {
-                new.alpha = 1
-                new.transform = .identity
+        for (k, p) in pages.enumerated() { p.isHidden = k != i; p.contentOffset = .zero }
+        focus(i < rowsByPage.count ? rowsByPage[i].first : nil)
+    }
+
+    private func showTab(_ i: Int) {
+        let from = settingsTab
+        if i != from { haptic.selectionChanged() }
+        settingsTab = i
+        UIView.transition(with: tabBar, duration: 0.25, options: [.transitionCrossDissolve, .allowUserInteraction]) {
+            for (k, b) in self.tabButtons.enumerated() {
+                b.backgroundColor = k == i ? Self.ink : UIColor(white: 0, alpha: 0.85)
+                b.setTitleColor(k == i ? .black : Self.ink, for: .normal)
             }
         }
-        staggerRows(of: new, delay: 0.08)
-        if !panelOpen {
-            panelOpen = true
-            panel.transform = CGAffineTransform(translationX: 80, y: 0).scaledBy(x: 0.96, y: 0.96)
-            UIView.animate(withDuration: 0.55, delay: 0, usingSpringWithDamping: 0.82, initialSpringVelocity: 0.3, options: []) {
-                self.panel.alpha = 1
-                self.panel.transform = .identity
-                self.tip.alpha = 0
-                self.tip.transform = CGAffineTransform(translationX: 40, y: 0)
-            }
-            city.focus(true)
+        showPage(i)
+        if i != from && !section.isHidden {
+            rise([pages[i]], dx: i > from ? 50 : -50, delay: 0, step: 0, duration: 0.5)
+            staggerRows(delay: 0.04)
         }
     }
 
-    private func closePanel() {
-        guard panelOpen else { return }
-        panelOpen = false
-        UIView.animate(withDuration: 0.4, delay: 0, options: .curveEaseIn) {
-            self.panel.alpha = 0
-            self.panel.transform = CGAffineTransform(translationX: 80, y: 0)
-        } completion: { _ in
-            for p in self.pages { p.isHidden = true }
-            self.shownPage = -1
-        }
-        UIView.animate(withDuration: 0.5, delay: 0.2, usingSpringWithDamping: 0.8, initialSpringVelocity: 0.3, options: []) {
-            self.tip.alpha = 1
-            self.tip.transform = .identity
-        }
-        city.focus(false)
+    // the rows of the shown page come in one after another
+    private func staggerRows(delay: Double) {
+        guard shownPage >= 0 else { return }
+        rise(stackOf(pages[shownPage]).arrangedSubviews, dx: 26, delay: delay, step: 0.03, duration: 0.55)
     }
 
-    // ---- quick buttons at the top right ----
-    private var pillButtons: [UIButton] = []
-    private func buildPill() {
-        pill.translatesAutoresizingMaskIntoConstraints = false
-        pill.layer.cornerRadius = 22
-        pill.layer.cornerCurve = .continuous
-        pill.clipsToBounds = true
-        pill.layer.borderWidth = 0.6
-        pill.layer.borderColor = UIColor(white: 1, alpha: 0.14).cgColor
-        view.addSubview(pill)
-        let row = UIStackView()
-        row.spacing = 2
-        row.translatesAutoresizingMaskIntoConstraints = false
-        pill.contentView.addSubview(row)
-        NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: pill.contentView.leadingAnchor, constant: 8),
-            row.trailingAnchor.constraint(equalTo: pill.contentView.trailingAnchor, constant: -8),
-            row.topAnchor.constraint(equalTo: pill.contentView.topAnchor),
-            row.bottomAnchor.constraint(equalTo: pill.contentView.bottomAnchor),
-        ])
-        for (i, icon) in ["globe", "speedometer", "display"].enumerated() {
-            var cfg = UIButton.Configuration.plain()
-            cfg.image = UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium))
-            cfg.imagePadding = 8
-            cfg.baseForegroundColor = Self.ink
-            cfg.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10)
-            let b = UIButton(configuration: cfg)
-            b.addAction(UIAction { [weak self] _ in self?.tapPill(i) }, for: .touchUpInside)
-            pillButtons.append(b)
-            row.addArrangedSubview(b)
+    private func openSection(_ k: Kind) {
+        shownKind = k
+        setTab(k.title)
+        tabBar.isHidden = k != .settings
+        defaultsButton.isHidden = k != .settings
+        switch k {
+        case .settings: showTab(settingsTab)
+        case .news: showPage(3)
+        case .about: showPage(4)
         }
-        bind { [unowned self] in refreshPill() }
-    }
-
-    private func refreshPill() {
-        let lang = en ? "English" : "Русский"
-        let fps = [t("Авто", "Auto"), "30", "40", "60", "∞"][min(4, max(0, d.object(forKey: "fpsLimit5") as? Int ?? 0))]
-        let preset = [t("Быстро", "Fast"), t("Баланс", "Balanced"), t("Красиво", "Beautiful")][min(2, max(0, d.object(forKey: "preset") as? Int ?? 0))]
-        for (b, title) in zip(pillButtons, ["\(lang)  ›", "\(fps) \(t("к/с", "fps"))  ›", "\(preset)  ›"]) {
-            var cfg = b.configuration
-            cfg?.attributedTitle = AttributedString(title, attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 14, weight: .semibold)]))
-            b.configuration = cfg
-        }
-    }
-
-    private func tapPill(_ i: Int) {
-        haptic.selectionChanged()
-        switch i {
-        case 0:  // the language switches right here
-            d.set(en ? 0 : 1, forKey: "gameLanguage")
-            chipsByKey["gameLanguage"]?.setSelected(en ? 1 : 0)
-            languageChanged()
-        case 1: moveHighlight(to: 1); openPanel(page: 0)
-        default: moveHighlight(to: 3); openPanel(page: 2)
-        }
-    }
-
-    // ---- appearance ----
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        city.start()
-        UIView.animate(withDuration: 1.6, delay: 0, options: .curveEaseOut) { self.city.alpha = 1 }
-        for (i, l) in logo.arrangedSubviews.enumerated() {
-            l.alpha = 0
-            l.transform = CGAffineTransform(translationX: -40, y: 0)
-            UIView.animate(withDuration: 0.9, delay: 0.4 + Double(i) * 0.18, usingSpringWithDamping: 0.75, initialSpringVelocity: 0.3, options: []) {
-                l.alpha = 1
-                l.transform = .identity
-            }
-        }
-        subtitle.alpha = 0
-        UIView.animate(withDuration: 0.8, delay: 0.9) { self.subtitle.alpha = 1 }
-        for (i, r) in rows.enumerated() {
-            r.alpha = 0
-            r.transform = CGAffineTransform(translationX: -60, y: 0)
-            UIView.animate(withDuration: 0.7, delay: 1.0 + Double(i) * 0.08, usingSpringWithDamping: 0.8, initialSpringVelocity: 0.3, options: []) {
-                r.alpha = 1
-                r.transform = .identity
-            }
-        }
-        highlight.alpha = 0
-        UIView.animate(withDuration: 0.6, delay: 1.0) { self.highlight.alpha = 1 } completion: { _ in self.highlight.startIdle() }
-        pill.alpha = 0
-        pill.transform = CGAffineTransform(translationX: 0, y: -30)
-        tip.alpha = 0
-        tip.transform = CGAffineTransform(translationX: 60, y: 0)
-        version.alpha = 0
-        UIView.animate(withDuration: 0.8, delay: 1.3, usingSpringWithDamping: 0.8, initialSpringVelocity: 0.3, options: []) {
-            self.pill.alpha = 1
-            self.pill.transform = .identity
-            self.tip.alpha = 1
-            self.tip.transform = .identity
-            self.version.alpha = 1
-        } completion: { _ in self.tip.startCycling() }
-    }
-
-    // ---- start: the exit animation, then the game ----
-    private func start() {
-        guard !leaving else { return }
-        leaving = true
-        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
-        highlight.flash()
-        city.flyIn()
-        UIView.animate(withDuration: 0.6, delay: 0.15, options: .curveEaseIn) {
-            self.left.transform = CGAffineTransform(translationX: -120, y: 0)
-            self.left.alpha = 0
-            self.pill.alpha = 0
-            self.tip.alpha = 0
+        section.isHidden = false
+        section.alpha = 1
+        // the menu slides away to the left, the frame comes in from the right, the title is painted in
+        UIView.animate(withDuration: 0.38, delay: 0, options: [.curveEaseIn]) {
+            self.home.alpha = 0
+            self.home.transform = CGAffineTransform(translationX: -60, y: 0)
             self.version.alpha = 0
-            self.panel.alpha = 0
         }
-        let black = UIView(frame: view.bounds)
-        black.backgroundColor = .black
-        black.alpha = 0
-        view.addSubview(black)
-        UIView.animate(withDuration: 0.6, delay: 0.7, options: .curveEaseIn) { black.alpha = 1 } completion: { _ in
-            self.city.stop()
-            self.tip.stopCycling()
-            self.done = true
+        rise([frameView, tabBar, pages[shownPage], descLabel], dx: 70, delay: 0.12, step: 0.03, duration: 0.75)
+        wipeIn(tabBanner, duration: 0.55, delay: 0.3)
+        rise([tabLabel], dx: -12, delay: 0.42, step: 0)
+        rise([backButton, defaultsButton], dx: 0, dy: 14, delay: 0.45, step: 0.05)
+        staggerRows(delay: 0.3)
+    }
+
+    @objc private func back() {
+        haptic.selectionChanged()
+        UIView.animate(withDuration: 0.32, delay: 0, options: [.curveEaseIn]) {
+            self.section.alpha = 0
+            self.frameView.transform = CGAffineTransform(translationX: 50, y: 0)
+        } completion: { _ in
+            self.section.isHidden = true
+            self.frameView.transform = .identity
+            self.shownPage = -1
+            self.shownKind = nil
         }
+        UIView.animate(withDuration: 0.6, delay: 0.15, usingSpringWithDamping: 0.85, initialSpringVelocity: 0.2, options: []) {
+            self.home.alpha = 1
+            self.home.transform = .identity
+            self.version.alpha = 1
+        }
+        select(0, animated: false)
+        placeBox(animated: false)
+    }
+
+    @objc private func resetPage() {
+        guard shownKind == .settings, shownPage >= 0 && shownPage < 3 else { return }
+        haptic.selectionChanged()
+        for r in rowsByPage[shownPage] { r.reset() }
+        if shownPage == 0 { relabelAll() }
+        focus(focusedRow)
+    }
+
+    private func focus(_ r: OptionRow?) {
+        focusedRow?.picked = false
+        focusedRow = r
+        r?.picked = true
+        descLabel.text = r?.line() ?? ""
     }
 
     // ---- pages and rows ----
     private func page() -> UIScrollView {
         let sc = UIScrollView()
         sc.translatesAutoresizingMaskIntoConstraints = false
-        sc.showsVerticalScrollIndicator = false
+        sc.showsVerticalScrollIndicator = true
+        sc.indicatorStyle = .white
         sc.alwaysBounceVertical = true
         let st = UIStackView()
         st.axis = .vertical
-        st.spacing = 14
+        st.spacing = 0
         st.translatesAutoresizingMaskIntoConstraints = false
         sc.addSubview(st)
-        panelBody.addSubview(sc)
+        section.insertSubview(sc, aboveSubview: frameView)
         NSLayoutConstraint.activate([
-            sc.leadingAnchor.constraint(equalTo: panelBody.leadingAnchor), sc.trailingAnchor.constraint(equalTo: panelBody.trailingAnchor),
-            sc.topAnchor.constraint(equalTo: panelBody.topAnchor), sc.bottomAnchor.constraint(equalTo: panelBody.bottomAnchor),
-            st.topAnchor.constraint(equalTo: sc.contentLayoutGuide.topAnchor, constant: 6),
-            st.bottomAnchor.constraint(equalTo: sc.contentLayoutGuide.bottomAnchor, constant: -16),
-            st.leadingAnchor.constraint(equalTo: sc.frameLayoutGuide.leadingAnchor, constant: 18),
-            st.trailingAnchor.constraint(equalTo: sc.frameLayoutGuide.trailingAnchor, constant: -18),
+            sc.leadingAnchor.constraint(equalTo: frameView.leadingAnchor, constant: 12),
+            sc.trailingAnchor.constraint(equalTo: frameView.trailingAnchor, constant: -12),
+            sc.topAnchor.constraint(equalTo: frameView.topAnchor, constant: 58),
+            sc.bottomAnchor.constraint(equalTo: descLabel.topAnchor, constant: -8),
+            st.topAnchor.constraint(equalTo: sc.contentLayoutGuide.topAnchor),
+            st.bottomAnchor.constraint(equalTo: sc.contentLayoutGuide.bottomAnchor),
+            st.leadingAnchor.constraint(equalTo: sc.frameLayoutGuide.leadingAnchor),
+            st.trailingAnchor.constraint(equalTo: sc.frameLayoutGuide.trailingAnchor),
         ])
         pages.append(sc)
         return sc
@@ -581,120 +613,197 @@ final class LauncherController: UIViewController {
 
     private func stackOf(_ p: UIScrollView) -> UIStackView { p.subviews.compactMap { $0 as? UIStackView }.first! }
 
-    private func caption(_ text: (String, String)) -> UILabel {
-        let l = UILabel()
-        bind { [unowned self, unowned l] in
-            l.attributedText = NSAttributedString(string: t(text.0, text.1).uppercased(), attributes: [
-                .kern: 1.6, .font: UIFont.systemFont(ofSize: 11, weight: .bold), .foregroundColor: Self.gold])
-        }
-        return l
-    }
-
-    private func chips(_ p: UIScrollView, _ text: (String, String), key: String, _ items: [(String, String)], icons: [String]? = nil, def: Int,
-                       changed: (() -> Void)? = nil) {
-        let col = UIStackView()
-        col.axis = .vertical
-        col.spacing = 7
-        col.addArrangedSubview(caption(text))
-        let sel = min(items.count - 1, max(0, d.object(forKey: key) as? Int ?? def))
-        let c = ChipGroup(items: items.map { $0.0 }, icons: icons, selected: sel)
-        chipsByKey[key] = c
-        bind { [unowned self, unowned c] in c.setTitles(items.map { t($0.0, $0.1) }) }
-        c.onChange = { [weak self] i in
+    private func addRow(_ p: UIScrollView, _ r: OptionRow) {
+        r.onFocus = { [weak self, weak r] in self?.focus(r) }
+        r.onChange = { [weak self, weak r] in
             self?.haptic.selectionChanged()
-            self?.d.set(i, forKey: key)
-            self?.refreshPill()
-            changed?()
+            self?.focus(r)
         }
-        col.addArrangedSubview(c)
-        stackOf(p).addArrangedSubview(col)
-    }
-
-    private func hintLabel(_ p: UIScrollView, _ l: UILabel) {
-        l.font = .systemFont(ofSize: 12)
-        l.textColor = Self.dim
-        l.numberOfLines = 0
-        stackOf(p).addArrangedSubview(l)
-        stackOf(p).setCustomSpacing(18, after: l)
-    }
-
-    private func toggle(_ p: UIScrollView, _ text: (String, String), sub: (String, String)?, key: String, def: Bool) {
-        let c = UISwitch()
-        c.isOn = d.object(forKey: key) as? Bool ?? def
-        c.onTintColor = Self.red
-        c.addAction(UIAction { [weak self] _ in
-            self?.haptic.selectionChanged()
-            self?.d.set(c.isOn, forKey: key)
-        }, for: .valueChanged)
-        let tl = UILabel()
-        tl.font = .systemFont(ofSize: 15, weight: .semibold)
-        tl.textColor = Self.ink
-        bind { [unowned self, unowned tl] in tl.text = t(text.0, text.1) }
-        let texts = UIStackView(arrangedSubviews: [tl])
-        texts.axis = .vertical
-        texts.spacing = 2
-        if let sub {
-            let s = UILabel()
-            s.font = .systemFont(ofSize: 11.5)
-            s.textColor = Self.dim
-            s.numberOfLines = 0
-            bind { [unowned self, unowned s] in s.text = t(sub.0, sub.1) }
-            texts.addArrangedSubview(s)
-        }
-        let r = UIStackView(arrangedSubviews: [texts, c])
-        r.alignment = .center
-        r.spacing = 12
         stackOf(p).addArrangedSubview(r)
     }
 
-    private func slider(_ p: UIScrollView, _ text: (String, String), key: String, min: Float, max: Float, def: Float,
-                        format: String, scale: Float = 1) {
-        let c = UISlider()
-        c.minimumValue = min
-        c.maximumValue = max
-        c.value = Float(d.object(forKey: key) as? Double ?? Double(def))
-        c.minimumTrackTintColor = Self.red
-        c.maximumTrackTintColor = UIColor(white: 1, alpha: 0.15)
-        let value = UILabel()
-        value.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-        value.textColor = Self.ink
-        value.text = String(format: format, c.value * scale)
-        c.addAction(UIAction { [weak self] _ in
-            self?.d.set(Double(c.value), forKey: key)
-            value.text = String(format: format, c.value * scale)
-        }, for: .valueChanged)
-        let head = UIStackView(arrangedSubviews: [caption(text), UIView(), value])
-        let col = UIStackView(arrangedSubviews: [head, c])
-        col.axis = .vertical
-        col.spacing = 4
-        stackOf(p).addArrangedSubview(col)
+    private func choice(_ p: UIScrollView, _ text: (String, String), key: String, _ values: [(String, String)], def: Int,
+                        sub: (String, String)? = nil, subFn: (() -> String)? = nil, changed: (() -> Void)? = nil) {
+        let r = OptionRow()
+        r.count = values.count
+        r.read = { [unowned self] in min(values.count - 1, max(0, d.object(forKey: key) as? Int ?? def)) }
+        r.write = { [unowned self] i in d.set(i, forKey: key); changed?() }
+        r.defaultIndex = def
+        r.text = { [unowned self] i in t(values[i].0, values[i].1) }
+        r.line = { [unowned self] in subFn?() ?? sub.map { t($0.0, $0.1) } ?? "" }
+        bind { [unowned self, unowned r] in r.title = t(text.0, text.1); r.refresh() }
+        addRow(p, r)
     }
 
-    private func updateHints(animated: Bool) {
-        let p = min(2, max(0, d.object(forKey: "preset") as? Int ?? 0))
-        let r = min(2, max(0, d.object(forKey: "resolution") as? Int ?? 0))
-        let set = { [unowned self] in
-            presetHint.text = t(Self.presetHints[p].0, Self.presetHints[p].1)
-            resHint.text = t(Self.resHints[r].0, Self.resHints[r].1)
+    private func toggle(_ p: UIScrollView, _ text: (String, String), sub: (String, String)?, key: String, def: Bool, changed: ((Bool) -> Void)? = nil) {
+        let r = OptionRow()
+        r.count = 2
+        r.read = { [unowned self] in (d.object(forKey: key) as? Bool ?? def) ? 1 : 0 }
+        r.write = { [unowned self] i in d.set(i == 1, forKey: key); changed?(i == 1) }
+        r.defaultIndex = def ? 1 : 0
+        r.text = { [unowned self] i in i == 1 ? t("Вкл", "On") : t("Выкл", "Off") }
+        r.line = { [unowned self] in sub.map { t($0.0, $0.1) } ?? "" }
+        bind { [unowned self, unowned r] in r.title = t(text.0, text.1); r.refresh() }
+        addRow(p, r)
+    }
+
+    private func slider(_ p: UIScrollView, _ text: (String, String), key: String, min lo: Double, max hi: Double, step: Double, def: Double,
+                        format: String, scale: Double = 1) {
+        let n = Int(((hi - lo) / step).rounded()) + 1
+        let r = OptionRow()
+        r.count = n
+        r.read = { [unowned self] in
+            let v = d.object(forKey: key) as? Double ?? def
+            return Swift.min(n - 1, Swift.max(0, Int(((v - lo) / step).rounded())))
         }
-        guard animated else { set(); return }
-        UIView.transition(with: panelBody, duration: 0.25, options: .transitionCrossDissolve, animations: set)
+        r.write = { [unowned self] i in d.set(lo + Double(i) * step, forKey: key) }
+        r.defaultIndex = Int(((def - lo) / step).rounded())
+        r.text = { i in String(format: format, (lo + Double(i) * step) * scale) }
+        r.wraps = false
+        r.line = { [unowned self] in t("Стрелками ◄ ► меньше или больше", "◄ ► for less or more") }
+        bind { [unowned self, unowned r] in r.title = t(text.0, text.1); r.refresh() }
+        addRow(p, r)
     }
 
-    private func staggerRows(of p: UIScrollView, delay: Double) {
-        for (k, r) in stackOf(p).arrangedSubviews.enumerated() {
-            r.alpha = 0
-            r.transform = CGAffineTransform(translationX: 24, y: 0)
-            UIView.animate(withDuration: 0.5, delay: delay + Double(k) * 0.04, usingSpringWithDamping: 0.85,
-                           initialSpringVelocity: 0.2, options: [.allowUserInteraction]) {
-                r.alpha = 1
-                r.transform = .identity
+    // ---- appearance: a slow fade, as the game's menus ----
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // the game's menu background from the player's copy; the drawn city when it is not there
+        let game = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("game/pc/sds")
+        if video.open(game.appendingPathComponent("video/MenuBackground.bik").path) {
+            blur.isHidden = true
+            veil.backgroundColor = UIColor(white: 0, alpha: 0.18)
+            video.play()
+            UIView.animate(withDuration: 1.4, delay: 0, options: .curveEaseOut) { self.video.alpha = 1 }
+        } else {
+            sideShade.isHidden = true
+            city.start()
+            city.focus(true)
+            UIView.animate(withDuration: 1.4, delay: 0, options: .curveEaseOut) { self.city.alpha = 1 }
+        }
+        if d.object(forKey: "launcherMusic") as? Bool ?? true { setMusic(true) }
+        placeBox(animated: false)
+        introMotion()
+    }
+
+    // ---- motion: the ink stroke is painted in, the rest follows it ----
+    private func wipeIn(_ v: UIView, duration: Double, delay: Double) {
+        v.layoutIfNeeded()
+        let m = CALayer()
+        m.backgroundColor = UIColor.black.cgColor
+        m.anchorPoint = CGPoint(x: 0, y: 0.5)
+        m.frame = v.bounds.insetBy(dx: -20, dy: -20)
+        v.layer.mask = m
+        let a = CABasicAnimation(keyPath: "bounds.size.width")
+        a.fromValue = 0
+        a.toValue = m.bounds.width
+        a.duration = duration
+        a.beginTime = CACurrentMediaTime() + delay
+        a.fillMode = .backwards
+        a.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.8, 0.25, 1)
+        m.add(a, forKey: "wipe")
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay + duration + 0.05) { v.layer.mask = nil }
+    }
+
+    private func rise(_ views: [UIView], dx: CGFloat, dy: CGFloat = 0, delay: Double, step: Double, duration: Double = 0.7) {
+        for (k, v) in views.enumerated() {
+            v.alpha = 0
+            v.transform = CGAffineTransform(translationX: dx, y: dy)
+            UIView.animate(withDuration: duration, delay: delay + Double(k) * step, usingSpringWithDamping: 0.86, initialSpringVelocity: 0.2,
+                           options: [.allowUserInteraction]) {
+                v.alpha = 1
+                v.transform = .identity
             }
         }
     }
 
-    static func condensed(_ size: CGFloat, _ weight: UIFont.Weight) -> UIFont {
-        UIFont.systemFont(ofSize: size, weight: weight, width: .condensed)
+    private func introMotion() {
+        home.alpha = 1
+        version.alpha = 0
+        wipeIn(titleBanner, duration: 0.8, delay: 0.25)
+        rise([titleLabel], dx: -16, delay: 0.55, step: 0, duration: 0.9)
+        rise(items, dx: -36, delay: 0.75, step: 0.07)
+        box.alpha = 0
+        UIView.animate(withDuration: 0.5, delay: 0.95) { self.box.alpha = 1 }
+        rise([newsFrame, newsBody, newsTap], dx: 40, delay: 1.0, step: 0, duration: 0.9)
+        wipeIn(newsTab, duration: 0.6, delay: 1.15)
+        rise([newsTabLabel], dx: -10, delay: 1.3, step: 0)
+        UIView.animate(withDuration: 0.8, delay: 1.4) { self.version.alpha = 1 }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        sideShade.frame = view.bounds
+        CATransaction.commit()
+        placeBox(animated: false)
+    }
+
+    // ---- the title theme (music/Menu/Mafia_2_Title_Menu_Theme.fsb of the player's copy) ----
+    // An FSB4 bank holding one MPEG layer 3 sample whose frames FMOD pads to its own alignment: the frames are
+    // collected by their headers into a plain MP3 that AVAudioPlayer plays, looping.
+    private func setMusic(_ on: Bool) {
+        if !on {
+            music?.setVolume(0, fadeDuration: 0.6)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in self?.music?.stop(); self?.music = nil }
+            return
+        }
+        guard music == nil else { return }
+        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("game/pc/sds/music/Menu/Mafia_2_Title_Menu_Theme.fsb")
+        guard let fsb = try? Data(contentsOf: url), let mp3 = Self.mp3(fromFSB: fsb),
+              let p = try? AVAudioPlayer(data: mp3, fileTypeHint: AVFileType.mp3.rawValue) else { return }
+        try? AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers])
+        try? AVAudioSession.sharedInstance().setActive(true)
+        p.numberOfLoops = -1
+        p.volume = 0
+        p.play()
+        p.setVolume(0.75, fadeDuration: 2.5)
+        music = p
+    }
+
+    static func mp3(fromFSB d: Data) -> Data? {
+        let b = [UInt8](d)
+        guard b.count > 48, b[0] == 0x46, b[1] == 0x53, b[2] == 0x42, b[3] == 0x34 else { return nil }  // "FSB4"
+        let headers = Int(b[8]) | Int(b[9]) << 8 | Int(b[10]) << 16 | Int(b[11]) << 24
+        let rates = [44100, 48000, 32000, 0], kbps = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0]
+        var out = Data()
+        var i = 48 + headers, frames = 0
+        while i + 4 <= b.count {
+            if b[i] == 0xFF, b[i + 1] & 0xE0 == 0xE0 {
+                let br = kbps[Int(b[i + 2] >> 4)] * 1000, sr = rates[Int((b[i + 2] >> 2) & 3)]
+                if br > 0, sr > 0 {
+                    let len = 144 * br / sr + Int((b[i + 2] >> 1) & 1)
+                    if i + len > b.count { break }
+                    out.append(contentsOf: b[i..<(i + len)])
+                    i += len
+                    frames += 1
+                    continue
+                }
+            }
+            i += 1
+        }
+        return frames > 100 ? out : nil
+    }
+
+    // ---- start: to black, then the game ----
+    private func start() {
+        guard !leaving else { return }
+        leaving = true
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        let black = UIView(frame: view.bounds)
+        black.backgroundColor = .black
+        black.alpha = 0
+        view.addSubview(black)
+        music?.setVolume(0, fadeDuration: 0.55)
+        UIView.animate(withDuration: 0.5, delay: 0.1, options: .curveEaseIn) { black.alpha = 1 } completion: { _ in
+            self.music?.stop()
+            self.music = nil
+            self.video.stop()
+            self.city.stop()
+            self.done = true
+        }
     }
 
     /// The choices as host settings for this start.
@@ -719,309 +828,284 @@ final class LauncherController: UIViewController {
         setenv("MAFIA2RE_LOAD_GOVERNOR", "0", 1)  // lowered traffic/LOD/cloth without raising the frame rate (1.2 log)
         setenv("MAFIA2RE_SKIP_LOGOS", (d.object(forKey: "skipLogos") as? Bool ?? true) ? "1" : "0", 1)
         setenv("MAFIA2RE_FPS_STABLE", (d.object(forKey: "fpsStable") as? Bool ?? true) ? "1" : "0", 1)
+        // textures of 1024+ one mip level smaller (d3d9.cpp PlanTexture): their top level is hardly sampled at 540p / 720p
+        if (d.object(forKey: "textureSave") as? Int ?? 0) == 0 {
+            setenv("MAFIA2RE_TEXTURE_SKIP_MIPS", "1", 1)
+            setenv("MAFIA2RE_TEXTURE_SKIP_MIN_SIZE", "1024", 1)
+        } else {
+            setenv("MAFIA2RE_TEXTURE_SKIP_MIPS", "0", 1)
+        }
         setenv("MAFIA2RE_RADAR_CORNER", (d.object(forKey: "radarCorner") as? Int ?? 1) == 1 ? "1" : "0", 1)
         setenv("MAFIA2RE_STATS", (d.object(forKey: "stats") as? Bool ?? true) ? "1" : "0", 1)
         return Int32(d.object(forKey: "gameLanguage") as? Int ?? 0)
     }
 }
 
-/// A menu line: icon and title; the chosen one is brighter (the red bar behind it is MenuHighlight).
-final class MenuRow: UIControl {
-    private let icon = UIImageView()
-    private let label = UILabel()
-    private let big: Bool
-    var title: String = "" { didSet { label.text = title } }
-    var isOn = false {
-        didSet {
-            UIView.animate(withDuration: 0.3) {
-                self.label.textColor = self.isOn ? .white : LauncherController.ink.withAlphaComponent(0.72)
-                self.icon.tintColor = self.isOn ? .white : LauncherController.ink.withAlphaComponent(0.72)
-                self.label.transform = self.isOn ? CGAffineTransform(translationX: 6, y: 0) : .identity
-            }
-        }
-    }
+/// A row of the game's options tables: the name on the left, ◄ value ► on the right. A tap on the row picks it
+/// (its line shows at the bottom of the frame), a tap on the right half steps the value forward, on the arrows
+/// either way.
+final class OptionRow: UIControl {
+    var title = "" { didSet { name.text = title } }
+    var count = 2
+    var wraps = true
+    var defaultIndex = 0
+    var read: () -> Int = { 0 }
+    var write: (Int) -> Void = { _ in }
+    var text: (Int) -> String = { "\($0)" }
+    var line: () -> String = { "" }
+    var onFocus: (() -> Void)?
+    var onChange: (() -> Void)?
+    var picked = false { didSet { band.alpha = picked ? 1 : 0; leftArrow.alpha = picked ? 1 : 0.0; rightArrow.alpha = picked ? 1 : 0.0 } }
 
-    init(icon name: String, big: Bool) {
-        self.big = big
+    private let name = UILabel()
+    private let value = UILabel()
+    private let leftArrow = UILabel()
+    private let rightArrow = UILabel()
+    private let band = UIView()
+
+    init() {
         super.init(frame: .zero)
-        icon.image = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: big ? 20 : 17, weight: .semibold))
-        icon.contentMode = .center
-        icon.tintColor = LauncherController.ink.withAlphaComponent(0.72)
-        label.font = LauncherController.condensed(big ? 26 : 20, big ? .bold : .medium)
-        label.textColor = LauncherController.ink.withAlphaComponent(0.72)
-        for v in [icon, label] { v.translatesAutoresizingMaskIntoConstraints = false; v.isUserInteractionEnabled = false; addSubview(v) }
+        band.backgroundColor = UIColor(white: 1, alpha: 0.09)
+        band.alpha = 0
+        name.font = LauncherController.table(17)
+        name.textColor = LauncherController.ink
+        value.font = LauncherController.table(17, .medium)
+        value.textColor = LauncherController.ink
+        value.textAlignment = .center
+        for a in [leftArrow, rightArrow] {
+            a.font = .systemFont(ofSize: 13)
+            a.textColor = LauncherController.ink
+            a.alpha = 0
+        }
+        leftArrow.text = "◄"
+        rightArrow.text = "►"
+        for v in [band, name, leftArrow, value, rightArrow] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            v.isUserInteractionEnabled = false
+            addSubview(v)
+        }
         NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 28),
-            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 16),
-            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(equalToConstant: 40),
+            band.leadingAnchor.constraint(equalTo: leadingAnchor), band.trailingAnchor.constraint(equalTo: trailingAnchor),
+            band.topAnchor.constraint(equalTo: topAnchor, constant: 2), band.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+            name.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            name.centerYAnchor.constraint(equalTo: centerYAnchor),
+            name.trailingAnchor.constraint(lessThanOrEqualTo: leftArrow.leadingAnchor, constant: -12),
+            rightArrow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
+            rightArrow.centerYAnchor.constraint(equalTo: centerYAnchor),
+            value.trailingAnchor.constraint(equalTo: rightArrow.leadingAnchor, constant: -10),
+            value.centerYAnchor.constraint(equalTo: centerYAnchor),
+            value.widthAnchor.constraint(equalToConstant: 150),
+            leftArrow.trailingAnchor.constraint(equalTo: value.leadingAnchor, constant: -10),
+            leftArrow.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    override var isHighlighted: Bool {
-        didSet {
-            UIView.animate(withDuration: 0.2, delay: 0, usingSpringWithDamping: 0.6, initialSpringVelocity: 0.5, options: [.allowUserInteraction]) {
-                self.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.97, y: 0.97) : .identity
-            }
-        }
+    func refresh() { value.text = text(read()) }
+
+    func reset() { write(defaultIndex); refresh() }
+
+    private func step(_ by: Int) {
+        var i = read() + by
+        if wraps { i = (i + count) % count } else { i = min(count - 1, max(0, i)) }
+        guard i != read() else { return }
+        write(i)
+        refresh()
+        UIView.transition(with: value, duration: 0.15, options: .transitionCrossDissolve, animations: nil)
+        onChange?()
+    }
+
+    override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+        super.endTracking(touch, with: event)
+        guard let touch, bounds.contains(touch.location(in: self)) else { return }
+        let x = touch.location(in: self).x
+        let wasFocused = picked
+        onFocus?()
+        if x < leftArrow.frame.maxX + 8 && x > leftArrow.frame.minX - 30 { step(-1) }
+        else if x > value.frame.minX - 8 || wasFocused { step(1) }
     }
 }
 
-/// The red bar behind the chosen menu line: a gradient that fades to the right, a glow, a light sweep.
-final class MenuHighlight: UIView {
-    private let fill = CAGradientLayer()
-    private let edge = CALayer()
-    private let shine = CAGradientLayer()
+/// A stroke of black ink with ragged ends and a few drips, as behind the game's menu titles. Drawn once from a
+/// fixed seed (the same shape every start); `trail` adds the thin stroke running out to the right.
+/// The game's menu background video (Bink, decoded by the host's FFmpeg: menu_video.cpp), drawn frame by frame
+/// into a layer at the video's rate, looping, aspect-filled. Decoding runs off the main thread.
+final class MenuVideoView: UIView {
+    private var handle: UnsafeMutableRawPointer?
+    private var w = 0, h = 0
+    private var fps = 30.0
+    private var link: CADisplayLink?
+    private let queue = DispatchQueue(label: "menu-video", qos: .userInitiated)
+    private var busy = false
+    private var buffer: UnsafeMutablePointer<UInt8>?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
-        fill.colors = [UIColor(red: 0.85, green: 0.12, blue: 0.10, alpha: 0.95).cgColor,
-                       UIColor(red: 0.65, green: 0.06, blue: 0.05, alpha: 0.75).cgColor,
-                       UIColor(red: 0.5, green: 0.04, blue: 0.04, alpha: 0).cgColor]
-        fill.locations = [0, 0.55, 1]
-        fill.startPoint = CGPoint(x: 0, y: 0.5)
-        fill.endPoint = CGPoint(x: 1, y: 0.5)
+        layer.contentsGravity = .resizeAspectFill
+        clipsToBounds = true
+        backgroundColor = .black
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func open(_ path: String) -> Bool {
+        guard FileManager.default.fileExists(atPath: path) else { return false }
+        var vw: Int32 = 0, vh: Int32 = 0
+        var f = 0.0
+        guard let hd = m2_menu_video_open(path, &vw, &vh, &f), vw > 0, vh > 0 else { return false }
+        handle = hd
+        w = Int(vw); h = Int(vh); fps = f
+        buffer = .allocate(capacity: w * h * 4)
+        return true
+    }
+
+    func play() {
+        guard handle != nil, link == nil else { return }
+        let l = CADisplayLink(target: self, selector: #selector(tick))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: Float(min(fps, 30)), maximum: Float(fps), preferred: Float(fps))
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+
+    @objc private func tick() {
+        guard !busy, let hd = handle, let buf = buffer else { return }
+        busy = true
+        let (w, h) = (self.w, self.h)
+        queue.async { [weak self] in
+            var image: CGImage?
+            if m2_menu_video_frame(hd, buf, Int32(w * 4)) != 0,
+               let ctx = CGContext(data: buf, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                   bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) {
+                image = ctx.makeImage()
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let image {
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    self.layer.contents = image
+                    CATransaction.commit()
+                }
+                self.busy = false
+            }
+        }
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+        let hd = handle, buf = buffer
+        handle = nil
+        buffer = nil
+        queue.async {
+            if let hd { m2_menu_video_close(hd) }
+            buf?.deallocate()
+        }
+    }
+}
+
+final class InkBanner: UIView {
+    private let shape = CAShapeLayer()
+    private var seed: UInt64
+    private let trail: Bool
+
+    init(seed: UInt64, trail: Bool) {
+        self.seed = seed &* 0x9E3779B97F4A7C15 | 1
+        self.trail = trail
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        shape.fillColor = UIColor(white: 0.02, alpha: 0.93).cgColor
+        layer.addSublayer(shape)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func rnd(_ s: inout UInt64) -> CGFloat {
+        s = s &* 6364136223846793005 &+ 1442695040888963407
+        return CGFloat((s >> 33) % 100000) / 100000
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        var s = seed
+        let w = bounds.width, h = bounds.height
+        let body = trail ? w * 0.78 : w
+        let p = UIBezierPath()
+        // top edge, left to right, slightly wavy
+        p.move(to: CGPoint(x: 6, y: h * 0.12))
+        var x: CGFloat = 6
+        while x < body - 8 { x += 6 + rnd(&s) * 10; p.addLine(to: CGPoint(x: min(x, body - 8), y: h * 0.08 + rnd(&s) * h * 0.1)) }
+        // ragged right end
+        for k in 0..<13 { let y = h * (0.1 + 0.8 * CGFloat(k) / 12); p.addLine(to: CGPoint(x: body - 6 - rnd(&s) * 7 - sin(CGFloat(k) * 0.5) * 4, y: y)) }
+        // bottom edge back, with a couple of drips
+        x = body - 8
+        while x > 8 {
+            x -= 6 + rnd(&s) * 10
+            let drip = rnd(&s) > 0.95 ? h * (0.05 + rnd(&s) * 0.08) : 0
+            p.addLine(to: CGPoint(x: max(x, 8), y: h * 0.86 + rnd(&s) * h * 0.08 + drip))
+        }
+        // ragged left end
+        for k in 0..<13 { let y = h * (0.9 - 0.8 * CGFloat(k) / 12); p.addLine(to: CGPoint(x: 2 + rnd(&s) * 6 + sin(CGFloat(k) * 0.6) * 3, y: y)) }
+        p.close()
+        if trail {  // a dry thin stroke running out to the right
+            let t = UIBezierPath()
+            let y0 = h * 0.62
+            t.move(to: CGPoint(x: body - 20, y: y0 - 2))
+            t.addCurve(to: CGPoint(x: w, y: y0 + 2), controlPoint1: CGPoint(x: body + (w - body) * 0.3, y: y0 - 5), controlPoint2: CGPoint(x: body + (w - body) * 0.7, y: y0 + 4))
+            t.addLine(to: CGPoint(x: w - 30, y: y0 + 4))
+            t.addCurve(to: CGPoint(x: body - 20, y: y0 + 3), controlPoint1: CGPoint(x: body + (w - body) * 0.6, y: y0 + 6), controlPoint2: CGPoint(x: body + (w - body) * 0.3, y: y0 + 1))
+            t.close()
+            p.append(t)
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        shape.frame = bounds
+        shape.path = p.cgPath
+        CATransaction.commit()
+    }
+}
+
+/// The options screens' frame: a dark translucent box with a worn, uneven edge.
+final class RoughFrame: UIView {
+    private let fill = CAShapeLayer()
+    private let edge = CAShapeLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        fill.fillColor = UIColor(red: 0.10, green: 0.11, blue: 0.12, alpha: 0.82).cgColor
+        edge.fillColor = nil
+        edge.strokeColor = UIColor(white: 0.85, alpha: 0.35).cgColor
+        edge.lineWidth = 1.5
         layer.addSublayer(fill)
-        edge.backgroundColor = UIColor(red: 1, green: 0.3, blue: 0.25, alpha: 1).cgColor
         layer.addSublayer(edge)
-        shine.colors = [UIColor(white: 1, alpha: 0).cgColor, UIColor(white: 1, alpha: 0.22).cgColor, UIColor(white: 1, alpha: 0).cgColor]
-        shine.startPoint = CGPoint(x: 0, y: 0.5)
-        shine.endPoint = CGPoint(x: 1, y: 0.5)
-        fill.addSublayer(shine)
-        fill.masksToBounds = true
-        layer.shadowColor = UIColor(red: 1, green: 0.1, blue: 0.05, alpha: 1).cgColor
-        layer.shadowOpacity = 0.55
-        layer.shadowRadius = 14
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.6
+        layer.shadowRadius = 16
         layer.shadowOffset = .zero
     }
     required init?(coder: NSCoder) { fatalError() }
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        var s: UInt64 = 0x2B7E1516
+        func r() -> CGFloat { s = s &* 6364136223846793005 &+ 1442695040888963407; return CGFloat((s >> 33) % 1000) / 1000 }
+        let w = bounds.width, h = bounds.height
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 0, y: 0))
+        var x: CGFloat = 0
+        while x < w { x += 10 + r() * 20; p.addLine(to: CGPoint(x: min(x, w), y: r() * 3 - 1)) }
+        var y: CGFloat = 0
+        while y < h { y += 10 + r() * 20; p.addLine(to: CGPoint(x: w - r() * 3 + 1, y: min(y, h))) }
+        while x > 0 { x -= 10 + r() * 20; p.addLine(to: CGPoint(x: max(x, 0), y: h - r() * 3 + 1)) }
+        while y > 0 { y -= 10 + r() * 20; p.addLine(to: CGPoint(x: r() * 3 - 1, y: max(y, 0))) }
+        p.close()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        fill.frame = bounds
-        fill.cornerRadius = 4
-        edge.frame = CGRect(x: 0, y: 0, width: 3, height: bounds.height)
-        shine.frame = CGRect(x: -bounds.width * 0.5, y: 0, width: bounds.width * 0.5, height: bounds.height)
-        layer.shadowPath = UIBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 4), cornerRadius: 4).cgPath
+        fill.path = p.cgPath
+        edge.path = p.cgPath
+        layer.shadowPath = p.cgPath
         CATransaction.commit()
-    }
-
-    func startIdle() {
-        let sweep = CABasicAnimation(keyPath: "transform.translation.x")
-        sweep.fromValue = 0
-        sweep.toValue = bounds.width * 1.6
-        sweep.duration = 1.6
-        let g = CAAnimationGroup()
-        g.animations = [sweep]
-        g.duration = 4.0
-        g.repeatCount = .infinity
-        shine.add(g, forKey: "sweep")
-        let glow = CABasicAnimation(keyPath: "shadowOpacity")
-        glow.fromValue = 0.35
-        glow.toValue = 0.8
-        glow.duration = 1.8
-        glow.autoreverses = true
-        glow.repeatCount = .infinity
-        layer.add(glow, forKey: "glow")
-    }
-
-    func pulse() {
-        let a = CAKeyframeAnimation(keyPath: "transform.scale.y")
-        a.values = [1, 1.12, 1]
-        a.duration = 0.35
-        layer.add(a, forKey: "pulse")
-    }
-
-    func flash() {
-        let a = CABasicAnimation(keyPath: "shadowRadius")
-        a.toValue = 40
-        a.duration = 0.4
-        a.autoreverses = true
-        layer.add(a, forKey: "flash")
-    }
-}
-
-/// Bottom right: tips that change every few seconds, each with an icon tile.
-final class TipCard: UIVisualEffectView {
-    var tips: [(String, String, String)] = [] { didSet { show(index % max(1, tips.count), animated: false) } }
-    private var index = 0
-    private var timer: Timer?
-    private let tile = UIView()
-    private let glyph = UIImageView()
-    private let title = UILabel()
-    private let body = UILabel()
-    private let accent = UIView()
-    private let dots = UIStackView()
-
-    init() {
-        super.init(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
-        layer.cornerRadius = 16
-        layer.cornerCurve = .continuous
-        clipsToBounds = true
-        layer.borderWidth = 0.6
-        layer.borderColor = UIColor(white: 1, alpha: 0.14).cgColor
-        accent.backgroundColor = LauncherController.red
-        tile.backgroundColor = UIColor(red: 0.25, green: 0.12, blue: 0.08, alpha: 0.9)
-        tile.layer.cornerRadius = 10
-        glyph.tintColor = LauncherController.gold
-        glyph.contentMode = .center
-        title.font = LauncherController.condensed(17, .semibold)
-        title.textColor = LauncherController.ink
-        body.font = .systemFont(ofSize: 12)
-        body.textColor = LauncherController.dim
-        body.numberOfLines = 2
-        dots.spacing = 4
-        for v in [accent, tile, glyph, title, body, dots] { v.translatesAutoresizingMaskIntoConstraints = false; contentView.addSubview(v) }
-        NSLayoutConstraint.activate([
-            accent.leadingAnchor.constraint(equalTo: contentView.leadingAnchor), accent.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12),
-            accent.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -12), accent.widthAnchor.constraint(equalToConstant: 3),
-            tile.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12), tile.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            tile.widthAnchor.constraint(equalToConstant: 60), tile.heightAnchor.constraint(equalToConstant: 60),
-            glyph.centerXAnchor.constraint(equalTo: tile.centerXAnchor), glyph.centerYAnchor.constraint(equalTo: tile.centerYAnchor),
-            title.leadingAnchor.constraint(equalTo: tile.trailingAnchor, constant: 12), title.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12),
-            title.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -12),
-            body.leadingAnchor.constraint(equalTo: title.leadingAnchor), body.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 3),
-            body.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
-            dots.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12), dots.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
-        ])
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    private func show(_ i: Int, animated: Bool) {
-        guard !tips.isEmpty else { return }
-        index = i
-        let apply = {
-            self.title.text = self.tips[i].0
-            self.body.text = self.tips[i].1
-            self.glyph.image = UIImage(systemName: self.tips[i].2, withConfiguration: UIImage.SymbolConfiguration(pointSize: 24, weight: .semibold))
-            if self.dots.arrangedSubviews.count != self.tips.count {
-                self.dots.arrangedSubviews.forEach { $0.removeFromSuperview() }
-                for _ in self.tips { let d = UIView(); d.layer.cornerRadius = 2; d.widthAnchor.constraint(equalToConstant: 4).isActive = true; d.heightAnchor.constraint(equalToConstant: 4).isActive = true; self.dots.addArrangedSubview(d) }
-            }
-            for (k, d) in self.dots.arrangedSubviews.enumerated() { d.backgroundColor = k == i ? LauncherController.red : UIColor(white: 1, alpha: 0.25) }
-        }
-        guard animated else { apply(); return }
-        UIView.animate(withDuration: 0.25, animations: {
-            for v in [self.title, self.body, self.glyph] { v.alpha = 0; v.transform = CGAffineTransform(translationX: -14, y: 0) }
-        }) { _ in
-            apply()
-            for v in [self.title, self.body, self.glyph] { v.transform = CGAffineTransform(translationX: 14, y: 0) }
-            UIView.animate(withDuration: 0.4, delay: 0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0.3, options: []) {
-                for v in [self.title, self.body, self.glyph] { v.alpha = 1; v.transform = .identity }
-            }
-        }
-        let a = CAKeyframeAnimation(keyPath: "transform.scale")
-        a.values = [1, 1.12, 1]
-        a.duration = 0.5
-        tile.layer.add(a, forKey: "pop")
-    }
-
-    func startCycling() {
-        timer?.invalidate()
-        // the launcher turns the run loop itself (m2_ios_choose_language): a common-mode timer fires there
-        let t = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
-            guard let self, !self.tips.isEmpty else { return }
-            self.show((self.index + 1) % self.tips.count, animated: true)
-        }
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
-    }
-
-    func stopCycling() { timer?.invalidate(); timer = nil }
-}
-
-/// Choices in a row; a red pill slides under the chosen one.
-final class ChipGroup: UIView {
-    var onChange: ((Int) -> Void)?
-    private var buttons: [UIButton] = []
-    private let pill = UIView()
-    private let row = UIStackView()
-    private(set) var selected: Int
-
-    init(items: [String], icons: [String]?, selected: Int) {
-        self.selected = selected
-        super.init(frame: .zero)
-        backgroundColor = UIColor(white: 1, alpha: 0.07)
-        layer.cornerRadius = 14
-        layer.cornerCurve = .continuous
-        pill.backgroundColor = LauncherController.red
-        pill.layer.cornerRadius = 11
-        pill.layer.cornerCurve = .continuous
-        pill.layer.shadowColor = LauncherController.red.cgColor
-        pill.layer.shadowOpacity = 0.7
-        pill.layer.shadowRadius = 10
-        pill.layer.shadowOffset = .zero
-        addSubview(pill)
-        row.distribution = .fillEqually
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
-        for (i, t) in items.enumerated() {
-            var cfg = UIButton.Configuration.plain()
-            cfg.title = t
-            if let icons { cfg.image = UIImage(systemName: icons[i], withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)) }
-            cfg.imagePadding = 6
-            cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
-                var a = a
-                a.font = .systemFont(ofSize: 14, weight: .semibold)
-                return a
-            }
-            cfg.contentInsets = NSDirectionalEdgeInsets(top: 9, leading: 6, bottom: 9, trailing: 6)
-            let b = UIButton(configuration: cfg)
-            b.tintColor = i == selected ? .white : LauncherController.dim
-            b.configurationUpdateHandler = { b in
-                b.titleLabel?.numberOfLines = 1
-                b.titleLabel?.adjustsFontSizeToFitWidth = true
-                b.titleLabel?.minimumScaleFactor = 0.7
-            }
-            b.addAction(UIAction { [weak self] _ in self?.select(i) }, for: .touchUpInside)
-            buttons.append(b)
-            row.addArrangedSubview(b)
-        }
-        NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 3), row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -3),
-            row.topAnchor.constraint(equalTo: topAnchor, constant: 3), row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
-            heightAnchor.constraint(equalToConstant: 44),
-        ])
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        row.layoutIfNeeded()
-        if pill.layer.animationKeys() == nil { pill.frame = frameFor(selected) }
-    }
-
-    func setTitles(_ t: [String]) {
-        for (b, title) in zip(buttons, t) { b.configuration?.title = title }
-    }
-
-    func setSelected(_ i: Int) {
-        guard i != selected, i >= 0, i < buttons.count else { return }
-        selected = i
-        UIView.animate(withDuration: 0.42, delay: 0, usingSpringWithDamping: 0.72, initialSpringVelocity: 0.5, options: []) {
-            self.pill.frame = self.frameFor(i)
-            for (k, b) in self.buttons.enumerated() { b.tintColor = k == i ? .white : LauncherController.dim }
-        }
-    }
-
-    private func frameFor(_ i: Int) -> CGRect { buttons[i].convert(buttons[i].bounds, to: self).insetBy(dx: 1, dy: 1) }
-
-    private func select(_ i: Int) {
-        guard i != selected else { return }
-        selected = i
-        UIView.animate(withDuration: 0.42, delay: 0, usingSpringWithDamping: 0.72, initialSpringVelocity: 0.5, options: [.allowUserInteraction]) {
-            self.pill.frame = self.frameFor(i)
-            for (k, b) in self.buttons.enumerated() { b.tintColor = k == i ? .white : LauncherController.dim }
-        }
-        let b = buttons[i]
-        b.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
-        UIView.animate(withDuration: 0.4, delay: 0, usingSpringWithDamping: 0.5, initialSpringVelocity: 0.8, options: []) { b.transform = .identity }
-        onChange?(i)
     }
 }
 

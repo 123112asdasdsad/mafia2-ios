@@ -24,7 +24,9 @@ PRE_HOOKS = {0x5d3f80: "Hook_LuaPcall", 0x5a0e70: "Hook_GameTick", 0x58c070: "Ho
              0x4eff00: "Hook_LockSetState",
              # LOCKPICK_START / LOCKPICK_END senders of the other locks (cars): lockpick buttons (m2_script.cpp)
              0x940410: "Hook_LockpickEvtStart", 0x940510: "Hook_LockpickEvtStart",
-             0x940490: "Hook_LockpickEvtEnd", 0x940580: "Hook_LockpickEvtEnd"}  # door lock state: the lockpick minigame's touch buttons (m2_script.cpp)  # one GPU: the game's shadow map cache stays on (m2_imports.cpp)
+             0x940490: "Hook_LockpickEvtEnd", 0x940580: "Hook_LockpickEvtEnd",
+             # force feedback effects and the aim assist: phone rumble and auto-aim (m2_feel.cpp)
+             0xb2e5e0: "Hook_RumbleEffect", 0xb2e660: "Hook_RumbleEffectDev", 0x988a40: "Hook_AimAssist"}  # door lock state: the lockpick minigame's touch buttons (m2_script.cpp)  # one GPU: the game's shadow map cache stays on (m2_imports.cpp)
 # Host versions that can be switched off at run time (the recompiled original stays): m2_octree.h
 GATE_HOOKS = {0x66feb0: "Gate_OctreeQuery"}
 # The CRT's x87 math error handling (_87except/_ctrlfp, 0xe84b00-0xe8d900) jumps through descriptor tables in .data

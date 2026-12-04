@@ -166,6 +166,11 @@ final class TouchOverlay: UIView {
     private var autoRun: Bool { defaults.object(forKey: "autoRun") as? Bool ?? true }
     private var opacity: CGFloat { CGFloat(defaults.object(forKey: "opacity") as? Double ?? 0.6) }
     private var labels: Bool { defaults.object(forKey: "labels") as? Bool ?? true }
+    private var vibration: Bool { defaults.object(forKey: "vibration") as? Bool ?? true }
+    // the game's gamepad rumble (m2_feel.cpp), on the Taptic Engine
+    private let rumbleHeavy = UIImpactFeedbackGenerator(style: .heavy)
+    private let rumbleRigid = UIImpactFeedbackGenerator(style: .rigid)
+    private var lastRumble = Date.distantPast
 
     // situation (m2_game_state)
     private var gameMode = false, inCar = false, manualCar = false, stateKnown = false, lastPlayer = false
@@ -250,6 +255,16 @@ final class TouchOverlay: UIView {
         NotificationCenter.default.addObserver(self, selector: #selector(appInactive),
                                                name: UIApplication.willResignActiveNotification, object: nil)
         applyVisibility(force: true)
+    }
+
+    // The strongest effect the game played since the last frame: strong ones heavy, light ones a crisp tap. At most
+    // one every 70 ms, so automatic fire buzzes instead of blurring into one long hum.
+    private func playRumble() {
+        let r = Int(m2_rumble_take())
+        guard r > 0, vibration, !padConnected, Date().timeIntervalSince(lastRumble) > 0.07 else { return }
+        lastRumble = Date()
+        let k = CGFloat(min(1000, r)) / 1000
+        if k > 0.6 { rumbleHeavy.impactOccurred(intensity: k) } else { rumbleRigid.impactOccurred(intensity: max(0.35, k * 1.4)) }
     }
 
     @objc private func appInactive() {
@@ -443,6 +458,7 @@ final class TouchOverlay: UIView {
         }
         reapLostTouches()
         resyncKeys()
+        playRumble()
         if stickHoldUntil != .distantPast && Date() >= stickHoldUntil {  // the stick acts again where the thumb is
             stickHoldUntil = .distantPast
             if let st = stickTouch { updateStick(st.location(in: self)) }

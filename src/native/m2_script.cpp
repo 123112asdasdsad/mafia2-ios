@@ -438,6 +438,7 @@ extern "C" void Hook_GameTick(Ctx* c) {
     ReadShopMenu();
     t_inside = true;
     ApplyRadarCorner(c);
+    ApplyAutoAim();
     t_inside = false;
     // The game runs several Lua states from this thread in turn. Each main thread seen is a candidate once it has
     // existed ~10 s; the one whose chunk finds a player is used from then on, while it stays alive.
@@ -485,6 +486,9 @@ extern "C" void Hook_GameTick(Ctx* c) {
         UpdateState(c, g_L);
         t_inside = false;
     }
+    t_inside = true;
+    ModCutTick(c, g_L);  // optional mod (m2_mod_cut.cpp): nothing unless mod_cut_content = 1
+    t_inside = false;
     FILE* f = fopen("lua_cmd.lua", "r");
     if (!f) return;
     std::string src;

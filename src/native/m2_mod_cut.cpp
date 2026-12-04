@@ -1,0 +1,110 @@
+// Optional mod "cut content" (setting mod_cut_content, off by default): brings back pieces of Mafia II that the game's
+// own files still hold but that no menu reaches. Nothing in the game files is changed; with the setting at 0 this file
+// installs nothing and runs nothing, and the game plays exactly as without it.
+//
+//   mod_cut_freeride = 1  New Game starts the cut Free Ride instead of chapter 1. The game's own GameDirector
+//                         (missionscript game_director.sds, TempQuestStarter) still has it as "gamePart0": stream-map
+//                         preset free_area_state, $50 000, quest freerideMain -> stream line freeraid_main
+//                         (missionscript/freeraid_main.sds, scripts/missions/FreerideMain/FreerideScript.lua): summer
+//                         city, free-ride weather, Derek/Charlie/Brusky open, a garage of every car. It starts when the
+//                         game's mission number is 0; New Game passes 1, so the start call gets 0 instead.
+//   mod_cut_outfit = NAME A player model no shop or mission uses, put on once the player is on foot after a load:
+//                         Rags to Riches suits RTRD1 RTRD2 RTRH RTRKSL RTRL1 RTRL2 RTRPRA RTRVEZ (player/rtr*.sds) and
+//                         Joe as the player: JOED1 JOEL1 JOEH JOEPRA. Only names checked on the bench are accepted
+//                         (VITNAH_T, for one, crashes the game: its model data is incomplete).
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#include "guest.h"
+
+namespace native {
+extern std::atomic<uint64_t> g_frames;
+int GameStateBits();
+
+namespace {
+// Lua 5.1 in mafia2.exe, as in m2_script.cpp.
+constexpr uint32_t kGetTop = 0x5d2800, kSetTop = 0x5d2820, kToLString = 0x5d3060, kLoadBuffer = 0x5d5bd0, kPCall = 0x5d3f80;
+constexpr uint32_t kBufSize = 1 << 14;
+
+// The game's start-a-game dispatcher (vtable 0x18f6c2c): (kind, missionNumber, missionPart, gameName, x); kinds 0 and
+// 3 pass the numbers on to 0x450b30, which writes them into the datastore that TempQuestStarter reads.
+constexpr uint32_t kStartGame = 0x476250;
+
+bool On() {
+    static const bool on = SettingInt("mod_cut_content", 0) != 0;
+    return on;
+}
+
+const char* const kOutfits[] = {"RTRD1", "RTRD2", "RTRH", "RTRKSL", "RTRL1", "RTRL2", "RTRPRA", "RTRVEZ",
+                                "JOED1", "JOEL1", "JOEH", "JOEPRA"};
+
+std::string Outfit() {
+    std::string want = Setting("mod_cut_outfit", "");
+    for (char& ch : want) ch = char(toupper((unsigned char)ch));
+    for (const char* o : kOutfits)
+        if (want == o) return want;
+    if (!want.empty() && want != "0" && want != "NONE") Log("mod_cut: outfit %s is not one of the checked ones, ignored", want.c_str());
+    return std::string();
+}
+
+uint32_t Eval(Ctx* c, uint32_t L, const std::string& src, std::string& out) {
+    static uint32_t buf = HeapAlloc(kBufSize);
+    if (src.size() >= kBufSize - 16) return 1;
+    memcpy(G(buf), src.data(), src.size());
+    memcpy(G(buf + kBufSize - 16), "=mod_cut", 9);
+    uint32_t top = GuestCallFrom(c, kGetTop, {L});
+    uint32_t status = GuestCallFrom(c, kLoadBuffer, {L, buf, uint32_t(src.size()), buf + kBufSize - 16, 0});
+    if (status == 0) status = GuestCallFrom(c, kPCall, {L, 0, 1, 0});
+    uint32_t s = GuestCallFrom(c, kToLString, {L, 0xffffffffu, 0});
+    out = s ? Str(s) : "";
+    GuestCallFrom(c, kSetTop, {L, top});
+    return status;
+}
+
+RecompFn g_start_game = nullptr;
+void StartGame(Ctx* c) {
+    const uint32_t kind = R32(c->esp + 4), mission = R32(c->esp + 8), part = R32(c->esp + 12), name = R32(c->esp + 16);
+    const char* game = name ? Str(name) : "";
+    Log("mod_cut: start game kind %u mission %u part %u game %s", kind, mission, part, game ? game : "");
+    static const bool freeride = SettingInt("mod_cut_freeride", 0) != 0;
+    if (freeride && (kind == 0 || kind == 3) && mission == 1 && part <= 1) {
+        W32(c->esp + 8, 0);  // gamePart0: the cut Free Ride
+        Log("mod_cut: New Game -> the cut Free Ride (mission number 0)");
+    }
+    g_start_game(c);
+}
+}  // namespace
+
+void InstallModCut() {
+    if (!On()) return;
+    g_start_game = RecompOverride(kStartGame, StartGame);
+    Log("mod_cut: on (free ride %d, outfit %s)%s", SettingInt("mod_cut_freeride", 0), Outfit().c_str(),
+        g_start_game ? "" : "; the game-start call is not a recompiled function, free ride unavailable");
+}
+
+// From the game tick once the Lua state with the player is known (m2_script.cpp): the outfit, once per state.
+void ModCutTick(Ctx* c, uint32_t L) {
+    if (!On() || !L) return;
+    static const std::string outfit = Outfit();
+    if (outfit.empty()) return;
+    static uint32_t s_done_L = 0;
+    static uint64_t s_since = 0;
+    if (s_done_L == L) return;
+    // On foot, playing, controls free: 1 player, not 2 car, 4 movie, 32 paused, 64 locked.
+    const int st = GameStateBits();
+    const uint64_t frame = g_frames.load(std::memory_order_relaxed);
+    if ((st & (1 | 2 | 4 | 32 | 64)) != 1) {
+        s_since = 0;
+        return;
+    }
+    if (!s_since) s_since = frame;
+    if (frame - s_since < 120) return;  // two seconds of steady play after a load or a scene
+    std::string out;
+    uint32_t status = Eval(c, L, "local ok, e = pcall(game.game.ChangePlayerModel, game.game, \"" + outfit +
+                                     "\", 0) return tostring(ok) .. \" \" .. tostring(e)", out);
+    Log("mod_cut: outfit %s: status %u %s", outfit.c_str(), status, out.c_str());
+    s_done_L = L;
+}
+}  // namespace native
