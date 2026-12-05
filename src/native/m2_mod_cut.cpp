@@ -13,7 +13,8 @@
 //                         launcher) so the story's Continue save is never touched.
 //   mod_cut_outfit = NAME A player model no shop or mission uses, put on once the player is on foot after a load:
 //                         Rags to Riches suits RTRD1 RTRD2 RTRH RTRKSL RTRL1 RTRL2 RTRPRA RTRVEZ (player/rtr*.sds) and
-//                         Joe as the player: JOED1 JOEL1 JOEH JOEPRA. Only names checked on the bench are accepted
+//                         Joe as the player: JOED1 JOED2 JOEL1 JOEL2 JOEH JOEKSL JOEPRA; Vito VITTEL_KAB
+//                         VITUKL_KN. Only names checked on the bench are accepted
 //                         (VITNAH_T, for one, crashes the game: its model data is incomplete).
 #include <atomic>
 #include <chrono>
@@ -44,7 +45,7 @@ bool On() {
 }
 
 const char* const kOutfits[] = {"RTRD1", "RTRD2", "RTRH", "RTRKSL", "RTRL1", "RTRL2", "RTRPRA", "RTRVEZ",
-                                "JOED1", "JOEL1", "JOEH", "JOEPRA"};
+                                "JOED1", "JOEL1", "JOEH", "JOEPRA", "JOED2", "JOEL2", "JOEKSL", "VITTEL_KAB", "VITUKL_KN"};
 
 std::string Outfit() {
     std::string want = Setting("mod_cut_outfit", "");

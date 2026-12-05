@@ -13,7 +13,7 @@ was listed, and the exe's strings, Lua binding tables (`luaL_Reg` arrays) and co
 | What | Evidence | Mod setting | Bench result |
 |---|---|---|---|
 | **Free Ride** (cut game mode) | `missionscript/freeraid_main.sds` (`scripts/missions/FreerideMain/FreerideScript.lua`); `game_director.sds`: `TempQuestStarter.gamePart0` (stream preset `free_area_state`, 50000 money, quest `freerideMain`), `ListOfQuests.freerideMain` (stream line `freeraid_main`); `skies/freeride.sds`; weather templates `DTFreeRide*`; exe: the main-menu name `FreeRide` is still hashed (0xef0cc0 → 0x1cbad30) but nothing reads it — the menu entry was removed | `mod_cut_freeride = 1`: New Game starts it instead of chapter 1 | Starts, summer city, daytime, Vito in Little Italy (69.6, 909.1), $500, Derek/Charlie/Brusky open, every car in the garage (`HasCar` true for Shubert Armoured, Hot Rod 1, Jeep…), no mission objective, pause menu and map work. Its autosave continues, with the mod on and also with it off. |
-| **Unused player models** | `player/rtr*.sds` (Rags to Riches suits), `player/joe*.sds` (Joe as the player), referenced by no shop or story script | `mod_cut_outfit = RTRD1` … | Loaded without errors: RTRD1 RTRD2 RTRH RTRKSL RTRL1 RTRL2 RTRPRA RTRVEZ JOED1 JOEL1 JOEH JOEPRA |
+| **Unused player models** | `player/rtr*.sds` (Rags to Riches suits), `player/joe*.sds` (Joe as the player), referenced by no shop or story script | `mod_cut_outfit = RTRD1` … | Loaded without errors: RTRD1 RTRD2 RTRH RTRKSL RTRL1 RTRL2 RTRPRA RTRVEZ JOED1 JOEL1 JOEH JOEPRA; also JOED2 JOEL2 JOEKSL VITTEL_KAB VITUKL_KN (free ride, Continue, walk, camera turned to the front: `ChangePlayerModel` returns true, no errors beyond the usual run's, model whole). All Joe models (old and new) show Joe's face as a black shape; the Vito ones have their face. |
 
 How the Free Ride start works: New Game calls the engine's start dispatcher 0x476250 (vtable 0x18f6c2c, so
 `RecompOverride` reaches it) with `(kind 0, mission 1, part 1, "FirstCity", 1)`; it writes the numbers into the
@@ -57,8 +57,7 @@ names, scripts or table entries are left and the data it needs is not in this co
 
 | Item | State |
 |---|---|
-| Rags to Riches suits RTRD1 RTRD2 RTRH RTRKSL RTRL1 RTRL2 RTRPRA RTRVEZ, Joe JOED1 JOEL1 JOEH JOEPRA | **Playable, in the mod** (`mod_cut_outfit`) |
-| JOED2, JOEL2, JOEKSL, VITTEL_KAB, VITUKL_KN | Archives present; not tried, not offered |
+| Rags to Riches suits RTRD1 RTRD2 RTRH RTRKSL RTRL1 RTRL2 RTRPRA RTRVEZ, Joe JOED1 JOED2 JOEL1 JOEL2 JOEH JOEKSL JOEPRA, Vito VITTEL_KAB (black outfit with a shoulder strap) VITUKL_KN (blue work overalls and cap) | **Playable, in the mod** (`mod_cut_outfit`). Joe's models: the face renders black (seen on JOED1 as well as the new ones) |
 | VITNAH_T | Crashes the game; excluded |
 | VITBIK, VITCOW, VITREB, VITSCHOOL, VITSTAR, VITSUIT, VITTUX | Names in the test mission only; no archives |
 | Characters not in the stream map or scripts | `hchar/brianv2`, `frank`, `joebryl`, `joevez`, `vitmat`, `pepeobd`, `m03joeflatman`, `m09_sq_devky`, `m09_sq_harry`, `m09_vito_flat`, `m09event5_hchar`, `m09event14_hchar`, `m09sqguards`; `police_char/m14china_pol` — not tried |

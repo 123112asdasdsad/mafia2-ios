@@ -58,7 +58,7 @@ final class LauncherController: UIViewController {
     var done = false
     private let d = UserDefaults.standard
     private var leaving = false
-    private var freeRide = false  // the Free Ride button: this start goes straight into the cut free ride (mod)
+    private var freeRide = false  // МОДЫ → Free Ride: this start goes straight into the cut free ride (mod)
 
     static let ink = UIColor(red: 0.93, green: 0.92, blue: 0.89, alpha: 1)
     static let dim = UIColor(red: 0.93, green: 0.92, blue: 0.89, alpha: 0.5)
@@ -125,6 +125,7 @@ final class LauncherController: UIViewController {
     private var settingsTab = 0
     private var focusedRow: OptionRow?
     private let haptic = UISelectionFeedbackGenerator()
+    private let playModButton = UIButton(type: .custom)  // МОДЫ: start the free ride
 
     private static let presetHints = [
         ("Быстро: дальность прорисовки ниже, простые тени, меньше машин. Ровные 60 кадров.",
@@ -143,9 +144,12 @@ final class LauncherController: UIViewController {
          "1080p: 60 fps while the phone is cool, 30–40 once warm. “Auto” starts at 40."),
     ]
     private enum Kind {
-        case settings, news, about
+        case settings, news, about, mods
         var title: (String, String) {
-            switch self { case .settings: return ("НАСТРОЙКИ", "SETTINGS"); case .news: return ("НОВОСТИ", "NEWS"); case .about: return ("ОБ ИГРЕ", "ABOUT") }
+            switch self {
+            case .settings: return ("НАСТРОЙКИ", "SETTINGS"); case .news: return ("НОВОСТИ", "NEWS")
+            case .about: return ("ОБ ИГРЕ", "ABOUT"); case .mods: return ("МОДЫ", "MODS")
+            }
         }
     }
     private var shownKind: Kind?
@@ -199,7 +203,7 @@ final class LauncherController: UIViewController {
         menuStack.spacing = 4
         menuStack.translatesAutoresizingMaskIntoConstraints = false
         home.addSubview(menuStack)
-        let names = [("ИГРАТЬ", "PLAY"), ("СВОБОДНАЯ ЕЗДА", "FREE RIDE"), ("НАСТРОЙКИ", "SETTINGS"), ("НОВОСТИ", "NEWS"), ("ОБ ИГРЕ", "ABOUT")]
+        let names = [("ИГРАТЬ", "PLAY"), ("МОДЫ", "MODS"), ("НАСТРОЙКИ", "SETTINGS"), ("НОВОСТИ", "NEWS"), ("ОБ ИГРЕ", "ABOUT")]
         for (i, n) in names.enumerated() {
             let b = UIButton(type: .custom)
             b.titleLabel?.font = Self.serif(i == 0 ? 27 : 23)
@@ -207,10 +211,6 @@ final class LauncherController: UIViewController {
             b.contentEdgeInsets = UIEdgeInsets(top: 4, left: 14, bottom: 4, right: 18)
             bind { [unowned self, unowned b] in
                 b.setTitle(t(n.0, n.1), for: .normal)
-                if i == 1 {  // the mod's own start: marked as one, smaller than Play
-                    b.titleLabel?.font = Self.serif(21)
-                    b.setTitle(t(n.0, n.1) + "  ·  " + t("МОД", "MOD"), for: .normal)
-                }
                 b.sizeToFit()
             }
             b.addAction(UIAction { [weak self] _ in self?.tapItem(i) }, for: .touchUpInside)
@@ -288,6 +288,8 @@ final class LauncherController: UIViewController {
 
     // The port's updates, newest first (shown on the main screen and under НОВОСТИ).
     static let news: [(v: String, ru: [String], en: [String])] = [
+        ("1.2.15", ["Отдельное меню «Моды»: свободная езда, «начать заново» и что ещё нашлось в файлах игры", "5 новых костюмов из файлов игры: два для Вито и три для Джо", "Звуки и вибрация в лаунчере (отключаются в настройках)"],
+                   ["A separate Mods menu: Free Ride, Start over, and what else was found in the game files", "5 more outfits from the game files: two for Vito, three for Joe", "Sounds and vibration in the launcher (can be switched off in the settings)"]),
         ("1.2.14", ["Кнопка «Свободная езда» в лаунчере: сразу в вырезанный режим, без меню игры", "Свободная езда хранит свои сохранения отдельно: сюжет не затирается"],
                    ["A Free Ride button in the launcher: straight into the cut mode, no game menus", "Free Ride keeps its own saves: the story is never overwritten"]),
         ("1.2.13", ["Управление больше не зависает в машине: палец на педали или руле подхватывается снова", "Ложная «пауза» во время езды исправлена", "Вибрация как у геймпада: два мотора, плавный гул дороги, сильные удары при авариях"],
@@ -337,7 +339,7 @@ final class LauncherController: UIViewController {
     private func select(_ i: Int, animated: Bool) {
         guard i != selected else { return }
         selected = i
-        haptic.selectionChanged()
+        cue(.move)
         paintItems()
         placeBox(animated: animated)
     }
@@ -346,7 +348,7 @@ final class LauncherController: UIViewController {
         select(i, animated: true)
         switch i {
         case 0: start()
-        case 1: freeRide = true; start()
+        case 1: openSection(.mods)
         case 2: openSection(.settings)
         case 3: openSection(.news)
         default: openSection(.about)
@@ -379,8 +381,23 @@ final class LauncherController: UIViewController {
             b.addTarget(self, action: act, for: .touchUpInside)
             section.addSubview(b)
         }
+        playModButton.titleLabel?.font = Self.serif(16)
+        playModButton.setTitleColor(.black, for: .normal)
+        playModButton.setTitleColor(UIColor(white: 0.3, alpha: 1), for: .highlighted)
+        playModButton.backgroundColor = Self.ink
+        playModButton.contentEdgeInsets = UIEdgeInsets(top: 7, left: 14, bottom: 7, right: 16)
+        playModButton.translatesAutoresizingMaskIntoConstraints = false
+        bind { [unowned self] in playModButton.setTitle(t("ЗАПУСТИТЬ СВОБОДНУЮ ЕЗДУ", "START FREE RIDE"), for: .normal) }
+        playModButton.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.freeRide = true
+            self.start()
+        }, for: .touchUpInside)
+        section.addSubview(playModButton)
         let g = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
+            playModButton.trailingAnchor.constraint(equalTo: frameView.trailingAnchor, constant: 6),
+            playModButton.topAnchor.constraint(equalTo: frameView.bottomAnchor, constant: 6),
             section.leadingAnchor.constraint(equalTo: g.leadingAnchor), section.trailingAnchor.constraint(equalTo: g.trailingAnchor),
             section.topAnchor.constraint(equalTo: g.topAnchor), section.bottomAnchor.constraint(equalTo: g.bottomAnchor),
             frameView.leadingAnchor.constraint(equalTo: section.leadingAnchor, constant: 28),
@@ -440,24 +457,17 @@ final class LauncherController: UIViewController {
         toggle(set, ("Музыка в меню", "Menu music"), sub: ("Тема главного меню из вашей копии игры", "The title theme from your copy of the game"), key: "launcherMusic", def: true) { [weak self] on in
             self?.setMusic(on)
         }
-        // Optional mod (src/native/m2_mod_cut.cpp): pieces cut from the game that its own files still hold. Off: the
-        // game is exactly as released; the two rows below do nothing while it is off.
-        toggle(set, ("Вырезанный контент (мод)", "Cut content (mod)"),
-               sub: ("Возвращает вырезанное из ваших файлов игры. Выкл: игра без изменений", "Brings back what was cut, from your game files. Off: the game as released"),
-               key: "modCut", def: false)
-        choice(set, ("Мод: новая игра", "Mod: New Game"), key: "modCutStart", [("Глава 1", "Chapter 1"), ("Свободная езда", "Free Ride")], def: 0,
-               sub: ("Вырезанный режим: летний город, $500, все машины в гараже, без заданий",
-                     "The cut mode: summer city, $500, every car in the garage, no missions"))
-        choice(set, ("Мод: костюм", "Mod: outfit"), key: "modCutOutfit",
-               [("Обычный", "Usual")] + Self.modCutOutfits.map { ($0.1, $0.2) }, def: 0,
-               sub: ("Неиспользованные модели: костюмы Rags to Riches и Джо. Надевается после загрузки", "Unused models: Rags to Riches suits and Joe. Put on after a load"))
+        toggle(set, ("Звуки меню", "Menu sounds"), sub: ("Щелчки и отклик лаунчера", "The launcher's clicks and cues"), key: "launcherSounds", def: true) { on in
+            if on { LauncherSound.shared.play(.confirm) }
+        }
 
         let ctl = page()
         choice(ctl, ("В машине", "In the car"), key: "carControl", [("Джойстик", "Stick"), ("Кнопки", "Buttons")], def: 0,
                sub: ("Руль стиком или кнопками влево / вправо и педалями", "Steer with the stick or with left / right buttons and pedals"))
         choice(ctl, ("Мини-карта", "Minimap"), key: "radarCorner", [("Справа внизу", "Bottom right"), ("Слева вверху", "Top left")], def: 1,
                sub: ("Слева вверху спидометр встаёт справа от карты", "At the top left the speedometer sits right of the map"))
-        toggle(ctl, ("Вибрация", "Vibration"), sub: ("Выстрелы и аварии, как у геймпада. Включите — телефон вздрогнет для проверки", "Shots and crashes, as on a gamepad. Switch on to feel a test buzz"),
+        toggle(ctl, ("Вибрация", "Vibration"), sub: ("Выстрелы и аварии, как у геймпада, и отклик лаунчера. Включите — телефон вздрогнет для проверки",
+                                                      "Shots and crashes, as on a gamepad, and the launcher's feedback. Switch on to feel a test buzz"),
                key: "vibration", def: true) { on in if on { TouchOverlay.rumble(strength: 0.9) } }
         toggle(ctl, ("Контекстные кнопки", "Context buttons"), sub: ("«Действие» и «Сесть» только когда доступны", "“Action” and “Enter” only when available"), key: "contextActions", def: true)
         toggle(ctl, ("Подписи под кнопками", "Button labels"), sub: ("Название под каждой кнопкой", "A name under every button"), key: "labels", def: true)
@@ -512,6 +522,38 @@ final class LauncherController: UIViewController {
         r2.addArrangedSubview(system); r2.addArrangedSubview(base)
         stackOf(ab).addArrangedSubview(r1)
         stackOf(ab).addArrangedSubview(r2)
+
+        // mods: what the cut-content mod brings back (src/native/m2_mod_cut.cpp, docs/cut-content.md) and its options
+        let md = page()
+        stackOf(md).spacing = 0
+        let ride = PanelCard(), found = PanelCard()
+        bind { [unowned self] in
+            ride.set(title: t("СВОБОДНАЯ ЕЗДА", "FREE RIDE"), tag: t("МОД", "MOD"), lines: [
+                t("Вырезанный режим, оставшийся в файлах игры: летний Эмпайр-Бей без заданий", "The cut mode left in the game files: summer Empire Bay, no missions"),
+                t("$500 и все машины в гараже, магазины, оружейники и карта работают", "$500 and every car in the garage; shops, gun stores and the map work"),
+                t("Свои сохранения: сюжет в «Играть» не затирается", "Saves of its own: the story under Play is never overwritten")])
+            found.set(title: t("НАЙДЕНО, НО НЕ ИГРАБЕЛЬНО", "FOUND, NOT PLAYABLE"), tag: nil, lines: [
+                t("Rags to Riches (карьера в банде): сценарии и задания есть, но экрана заданий и вступительного видео в игре нет",
+                  "Rags to Riches (a gang career): scripts and jobs are there, but the job screen and the intro video are not"),
+                t("Полугусеничный грузовик: есть в таблице машин, езда не проверена", "A half-track: in the vehicle table, driving not checked"),
+                t("Тестовая миссия разработчиков и демо с Gamescom: без входа и без части данных", "The developers' test mission and the Gamescom demo: no way in, part of the data missing")])
+        }
+        choice(md, ("Свободная езда", "Free Ride"), key: "freeRideFresh", [("Продолжить", "Continue"), ("Начать заново", "Start over")], def: 0,
+               sub: ("Начать заново: сохранение свободной езды удаляется при запуске. Сюжет не трогается",
+                     "Start over: the free ride's save is deleted at the start. The story is not touched"))
+        choice(md, ("Костюм", "Outfit"), key: "modCutOutfit",
+               [("Обычный", "Usual")] + Self.modCutOutfits.map { ($0.1, $0.2) }, def: 0,
+               sub: ("Неиспользованные модели из файлов игры: Rags to Riches, Вито и Джо (у Джо лицо остаётся тёмным). Надевается после загрузки",
+                     "Unused models from the game files: Rags to Riches, Vito and Joe (Joe's face stays dark). Put on after a load"))
+        toggle(md, ("Костюм и в сюжете", "Outfit in the story too"),
+               sub: ("Выбранный костюм надевается и по кнопке «Играть». Выкл: сюжет как в оригинале",
+                     "The chosen outfit is put on under Play too. Off: the story as released"),
+               key: "modCut", def: false)
+        let modCards = Self.cardRow()
+        modCards.addArrangedSubview(ride)
+        modCards.addArrangedSubview(found)
+        if let last = stackOf(md).arrangedSubviews.last { stackOf(md).setCustomSpacing(14, after: last) }
+        stackOf(md).addArrangedSubview(modCards)
         rowsByPage = pages.map { p in stackOf(p).arrangedSubviews.compactMap { $0 as? OptionRow } }
         for p in pages { p.isHidden = true }
     }
@@ -546,7 +588,7 @@ final class LauncherController: UIViewController {
         tabLabel.attributedText = NSAttributedString(string: t(n.0, n.1), attributes: [.kern: 1.5, .font: Self.serif(23), .foregroundColor: Self.ink])
     }
 
-    // pages: 0..2 the settings' tabs, 3 news, 4 about
+    // pages: 0..2 the settings' tabs, 3 news, 4 about, 5 mods
     private func showPage(_ i: Int) {
         shownPage = i
         for (k, p) in pages.enumerated() { p.isHidden = k != i; p.contentOffset = .zero }
@@ -555,7 +597,7 @@ final class LauncherController: UIViewController {
 
     private func showTab(_ i: Int) {
         let from = settingsTab
-        if i != from { haptic.selectionChanged() }
+        if i != from { cue(.change) }
         settingsTab = i
         UIView.transition(with: tabBar, duration: 0.25, options: [.transitionCrossDissolve, .allowUserInteraction]) {
             for (k, b) in self.tabButtons.enumerated() {
@@ -581,10 +623,13 @@ final class LauncherController: UIViewController {
         setTab(k.title)
         tabBar.isHidden = k != .settings
         defaultsButton.isHidden = k != .settings
+        playModButton.isHidden = k != .mods
+        cue(.open)
         switch k {
         case .settings: showTab(settingsTab)
         case .news: showPage(3)
         case .about: showPage(4)
+        case .mods: showPage(5)
         }
         section.isHidden = false
         section.alpha = 1
@@ -597,12 +642,12 @@ final class LauncherController: UIViewController {
         rise([frameView, tabBar, pages[shownPage], descLabel], dx: 70, delay: 0.12, step: 0.03, duration: 0.75)
         wipeIn(tabBanner, duration: 0.55, delay: 0.3)
         rise([tabLabel], dx: -12, delay: 0.42, step: 0)
-        rise([backButton, defaultsButton], dx: 0, dy: 14, delay: 0.45, step: 0.05)
+        rise([backButton, defaultsButton, playModButton], dx: 0, dy: 14, delay: 0.45, step: 0.05)
         staggerRows(delay: 0.3)
     }
 
     @objc private func back() {
-        haptic.selectionChanged()
+        cue(.back)
         UIView.animate(withDuration: 0.32, delay: 0, options: [.curveEaseIn]) {
             self.section.alpha = 0
             self.frameView.transform = CGAffineTransform(translationX: 50, y: 0)
@@ -623,7 +668,7 @@ final class LauncherController: UIViewController {
 
     @objc private func resetPage() {
         guard shownKind == .settings, shownPage >= 0 && shownPage < 3 else { return }
-        haptic.selectionChanged()
+        cue(.confirm)
         for r in rowsByPage[shownPage] { r.reset() }
         if shownPage == 0 { relabelAll() }
         focus(focusedRow)
@@ -666,9 +711,12 @@ final class LauncherController: UIViewController {
     private func stackOf(_ p: UIScrollView) -> UIStackView { p.subviews.compactMap { $0 as? UIStackView }.first! }
 
     private func addRow(_ p: UIScrollView, _ r: OptionRow) {
-        r.onFocus = { [weak self, weak r] in self?.focus(r) }
+        r.onFocus = { [weak self, weak r] in
+            if self?.focusedRow !== r { self?.cue(.move) }
+            self?.focus(r)
+        }
         r.onChange = { [weak self, weak r] in
-            self?.haptic.selectionChanged()
+            self?.cue(.change)
             self?.focus(r)
         }
         stackOf(p).addArrangedSubview(r)
@@ -839,11 +887,30 @@ final class LauncherController: UIViewController {
         return frames > 100 ? out : nil
     }
 
+    // ---- feedback: a sound (Звуки меню) and a touch (Вибрация) for every step in the menus ----
+    private let soft = UIImpactFeedbackGenerator(style: .soft)
+    private let rigid = UIImpactFeedbackGenerator(style: .rigid)
+    private let heavy = UIImpactFeedbackGenerator(style: .heavy)
+    private func cue(_ c: LauncherSound.Cue) {
+        LauncherSound.shared.play(c)
+        guard d.object(forKey: "vibration") as? Bool ?? true else { return }
+        switch c {
+        case .move: haptic.selectionChanged()
+        case .change: rigid.impactOccurred(intensity: 0.45)
+        case .open: soft.impactOccurred(intensity: 0.8)
+        case .back: rigid.impactOccurred(intensity: 0.6)
+        case .confirm: soft.impactOccurred(intensity: 1)
+        case .start:
+            heavy.impactOccurred()
+            TouchOverlay.rumble(strength: 0.55)  // the engine catches: a short rumble into the black
+        }
+    }
+
     // ---- start: to black, then the game ----
     private func start() {
         guard !leaving else { return }
         leaving = true
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        cue(.start)
         let black = UIView(frame: view.bounds)
         black.backgroundColor = .black
         black.alpha = 0
@@ -852,6 +919,7 @@ final class LauncherController: UIViewController {
         UIView.animate(withDuration: 0.5, delay: 0.1, options: .curveEaseIn) { black.alpha = 1 } completion: { _ in
             self.music?.stop()
             self.music = nil
+            LauncherSound.shared.stop()
             self.video.stop()
             self.city.stop()
             self.done = true
@@ -865,7 +933,9 @@ final class LauncherController: UIViewController {
         ("RTRH", "Rags to Riches 3", "Rags to Riches 3"), ("RTRKSL", "Rags to Riches 4", "Rags to Riches 4"),
         ("RTRL1", "Rags to Riches 5", "Rags to Riches 5"), ("RTRL2", "Rags to Riches 6", "Rags to Riches 6"),
         ("RTRPRA", "Rags to Riches 7", "Rags to Riches 7"), ("RTRVEZ", "Rags to Riches 8", "Rags to Riches 8"),
+        ("VITTEL_KAB", "Вито: весь в чёрном", "Vito: all in black"), ("VITUKL_KN", "Вито: рабочий", "Vito: overalls"),
         ("JOED1", "Джо 1", "Joe 1"), ("JOEL1", "Джо 2", "Joe 2"), ("JOEH", "Джо 3", "Joe 3"), ("JOEPRA", "Джо 4", "Joe 4"),
+        ("JOED2", "Джо 5", "Joe 5"), ("JOEL2", "Джо 6", "Joe 6"), ("JOEKSL", "Джо 7", "Joe 7"),
     ]
 
     /// The choices as host settings for this start.
@@ -902,7 +972,7 @@ final class LauncherController: UIViewController {
         // the cut-content mod: off unless switched on here
         let mod = d.bool(forKey: "modCut")
         setenv("MAFIA2RE_MOD_CUT_CONTENT", mod ? "1" : "0", 1)
-        setenv("MAFIA2RE_MOD_CUT_FREERIDE", mod && (d.object(forKey: "modCutStart") as? Int ?? 0) == 1 ? "1" : "0", 1)
+        setenv("MAFIA2RE_MOD_CUT_FREERIDE", "0", 1)  // the story under Play; the free ride starts only from МОДЫ
         let outfit = d.object(forKey: "modCutOutfit") as? Int ?? 0
         setenv("MAFIA2RE_MOD_CUT_OUTFIT", mod && outfit >= 1 && outfit <= Self.modCutOutfits.count ? Self.modCutOutfits[outfit - 1].0 : "", 1)
         setenv("MAFIA2RE_MOD_CUT_AUTOSTART", "0", 1)
@@ -920,6 +990,14 @@ final class LauncherController: UIViewController {
             let saves = "2K Games/Mafia II/Saves/0"
             let profile = ride.appendingPathComponent(saves + "/profile.dat")
             try? fm.createDirectory(at: ride.appendingPathComponent(saves), withIntermediateDirectories: true)
+            if d.object(forKey: "freeRideFresh") as? Int ?? 0 == 1 {
+                // Start over: the free ride's saves go (never the story's: they are in another folder), the settings stay
+                let dir = ride.appendingPathComponent(saves)
+                for f in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where f != "profile.dat" {
+                    try? fm.removeItem(at: dir.appendingPathComponent(f))
+                }
+                d.set(0, forKey: "freeRideFresh")
+            }
             if !fm.fileExists(atPath: profile.path) {
                 try? fm.copyItem(at: support.appendingPathComponent("userdata/" + saves + "/profile.dat"), to: profile)
             }
@@ -1704,4 +1782,108 @@ public func m2IosChooseLanguage() -> Int32 {
     let lang = launcher.apply()
     window.isHidden = true
     return lang
+}
+
+/// The launcher's sounds, drawn in code (the game's own menu sounds are not in loose files): a dry tick when the
+/// choice moves, a higher one for ◄ ►, a soft paper whoosh when a page opens, a lower tick going back, a felt "thock"
+/// to confirm, and a low hit with a rush of air into the black at the start. Quiet, short, mono, made once.
+final class LauncherSound {
+    static let shared = LauncherSound()
+    enum Cue: CaseIterable { case move, change, open, back, confirm, start }
+
+    private let engine = AVAudioEngine()
+    private let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
+    private var players: [AVAudioPlayerNode] = []
+    private var next = 0
+    private var buffers: [Cue: AVAudioPCMBuffer] = [:]
+    private var ready = false
+
+    private var enabled: Bool { UserDefaults.standard.object(forKey: "launcherSounds") as? Bool ?? true }
+
+    func play(_ c: Cue) {
+        guard enabled else { return }
+        if !ready { prepare() }
+        guard ready, let b = buffers[c] else { return }
+        if !engine.isRunning { try? engine.start() }
+        guard engine.isRunning else { return }
+        let p = players[next]
+        next = (next + 1) % players.count
+        p.stop()
+        p.scheduleBuffer(b, at: nil, options: [])
+        p.play()
+    }
+
+    func stop() {
+        guard ready else { return }
+        players.forEach { $0.stop() }
+        engine.stop()
+    }
+
+    private func prepare() {
+        try? AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers])
+        try? AVAudioSession.sharedInstance().setActive(true)
+        for c in Cue.allCases { buffers[c] = render(c) }
+        for _ in 0..<4 {
+            let p = AVAudioPlayerNode()
+            engine.attach(p)
+            engine.connect(p, to: engine.mainMixerNode, format: format)
+            players.append(p)
+        }
+        engine.mainMixerNode.outputVolume = 0.8
+        engine.prepare()
+        ready = (try? engine.start()) != nil
+    }
+
+    // ---- synthesis ----
+    private func render(_ c: Cue) -> AVAudioPCMBuffer {
+        let sr = 44100.0
+        let len: Double = [Cue.move: 0.05, .change: 0.04, .open: 0.34, .back: 0.07, .confirm: 0.2, .start: 1.1][c]!
+        let n = Int(len * sr)
+        let b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(n))!
+        b.frameLength = AVAudioFrameCount(n)
+        let out = b.floatChannelData![0]
+        var seed: UInt32 = 0x9E3779B9
+        func noise() -> Double { seed = seed &* 1664525 &+ 1013904223; return Double(Int32(bitPattern: seed)) / Double(Int32.max) }
+        var lp = 0.0, lp2 = 0.0, prev = 0.0, phase = 0.0
+        for i in 0..<n {
+            let t = Double(i) / sr
+            let w = noise()
+            var v = 0.0
+            switch c {
+            case .move, .change, .back:
+                // a click: high-passed noise and a short ring, as a typewriter key under a cloth
+                let f = c == .change ? 3300.0 : c == .back ? 1100.0 : 2400.0
+                let hp = w - prev; prev = w
+                v = hp * exp(-t / 0.0018) * 0.22 + sin(2 * .pi * f * t) * exp(-t / (c == .back ? 0.012 : 0.006)) * 0.2
+                if c == .back { v += sin(2 * .pi * 520 * t) * exp(-t / 0.02) * 0.12 }
+            case .open:
+                // a page drawn across felt: low-passed noise whose brightness rises and falls
+                let k = t / len
+                let env = pow(sin(.pi * min(1, k * 1.15)), 2)
+                let a = 0.04 + 0.22 * sin(.pi * k)
+                lp += a * (w - lp)
+                lp2 += 0.5 * (lp - lp2)
+                v = lp2 * env * 0.55
+                v += sin(2 * .pi * 1900 * t) * exp(-max(0, t - 0.22) / 0.004) * (t > 0.22 ? 0.05 : 0)
+            case .confirm:
+                // a felt hammer: a falling low tone and a muted click
+                let f = 110 + 90 * exp(-t / 0.03)
+                phase += 2 * .pi * f / sr
+                v = sin(phase) * exp(-t / 0.05) * 0.5 + (w - prev) * exp(-t / 0.002) * 0.15
+                prev = w
+            case .start:
+                // a low hit and a rush of air, as a film's cut to black
+                let f = 46 + 40 * exp(-t / 0.08)
+                phase += 2 * .pi * f / sr
+                let hit = sin(phase) * exp(-t / 0.32) * 0.75
+                lp += 0.06 * (w - lp)
+                let air = lp * min(1, t / 0.15) * exp(-t / 0.45) * 0.9
+                v = hit + air
+            }
+            // a few milliseconds of fade at both ends: no pops
+            let edge = min(1, Double(i) / 44, Double(n - 1 - i) / 220)
+            out[i] = Float(max(-1, min(1, v * edge)))
+        }
+        return b
+    }
 }
