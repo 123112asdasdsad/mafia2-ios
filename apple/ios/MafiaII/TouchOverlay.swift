@@ -44,7 +44,7 @@ final class TouchOverlay: UIView {
 
     enum Action {
         case key(Int), mouse(Int), moreRow, weaponRow, skip, toGame, pause, wheel(Int), toMenu
-        case sceneSkip, editStart, editSet, editReset, editDone
+        case sceneSkip, editStart, editSet, editReset, editDone, modMenu
     }
 
     final class Button {
@@ -84,6 +84,9 @@ final class TouchOverlay: UIView {
         // menu controls by hand: shops, wardrobe, garage and other screens the game shows without pausing
         Button("list.bullet", "Меню", .toMenu, right: true, 268, bottom: false, 34, 18, [.foot, .fight]),
         Button("list.bullet", "Меню", .toMenu, right: true, 356, bottom: false, 34, 18, .car),
+        // the mods' own menu (ModPanel): only in a start from the launcher's МОДЫ
+        Button("wand.and.stars", "Моды", .modMenu, right: true, 312, bottom: false, 34, 18, [.foot, .fight]),
+        Button("wand.and.stars", "Моды", .modMenu, right: true, 400, bottom: false, 34, 18, .car),
         // the "more" row
         Button("flame.fill", "Граната", .key(SC.one), right: true, 224, bottom: false, 92, 18, .more),
         Button("camera.metering.center.weighted", "Камера", .mouse(Mouse.middle), right: true, 92, bottom: false, 92, 18, .more),
@@ -414,6 +417,7 @@ final class TouchOverlay: UIView {
 
     private func visible(_ b: Button) -> Bool {
         let c = context
+        if case .modMenu = b.action, !Self.modSession || modPanel != nil { return false }
         if editing {
             if b.ctx.contains(.edit) { return true }
             if b.ctx.contains(.more) { return onFoot(c) }
@@ -738,6 +742,11 @@ final class TouchOverlay: UIView {
         case .sceneSkip:  // a scripted scene: Esc asks "skip?", Enter confirms
             tapKey(SC.escape)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.tapKey(SC.enter) }
+        case .modMenu:
+            releaseAll()
+            b.touch = nil
+            paint(b)
+            openModPanel()
         case .editStart:
             releaseAll()
             editing = true
@@ -794,7 +803,7 @@ final class TouchOverlay: UIView {
         b.touch = nil
         paint(b)
         switch b.action {
-        case .moreRow, .weaponRow, .skip, .toGame, .toMenu, .wheel, .sceneSkip, .editStart, .editSet, .editReset, .editDone:
+        case .moreRow, .weaponRow, .skip, .toGame, .toMenu, .wheel, .sceneSkip, .editStart, .editSet, .editReset, .editDone, .modMenu:
             break
         case .pause:  // the pause menu opens: menu controls
             key(SC.escape, false)
@@ -853,6 +862,27 @@ final class TouchOverlay: UIView {
         CATransaction.setDisableActions(true)
         placeStick(knob: stickHome)
         CATransaction.commit()
+    }
+
+    // ---- the mods' menu: teleports, weather, the garage, Rags to Riches (ModPanel) ----
+    static let modSession = getenv("MAFIA2RE_MOD_CUT_AUTOSTART").map { String(cString: $0) == "1" } ?? false
+    private var modPanel: ModPanel?
+    private func openModPanel() {
+        guard modPanel == nil else { return }
+        let p = ModPanel(frame: bounds, inCar: inCar)
+        p.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        p.onClose = { [weak self] in
+            self?.modPanel = nil
+            self?.applyVisibility(force: true)
+        }
+        p.onTeleported = { [weak self] in
+            // a far teleport leaves Vito standing until a key is pressed (the city streams in then)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { self?.tapKey(SC.w) }
+        }
+        addSubview(p)
+        modPanel = p
+        applyVisibility(force: true)
+        p.show()
     }
 
     private func releaseAll() {
@@ -1257,4 +1287,498 @@ final class Rumble {
             try? e.makePlayer(with: CHHapticPattern(events: [ev], parameters: [])).start(atTime: CHHapticTimeImmediate)
         }
     }
+}
+
+/// The mods' menu over the game (the launcher's МОДЫ start only): places to jump to (the developers' test mission's
+/// named points), the free ride's weathers, a car for the garage, and Rags to Riches, the cut gang career, whose jobs
+/// are started here in place of its missing job screen. Everything runs as Lua in the game (Documents/lua_cmd.lua,
+/// m2_script.cpp), its answer read back from lua_out.txt.
+final class ModPanel: UIView, UITableViewDataSource, UITableViewDelegate {
+    var onClose: (() -> Void)?
+    var onTeleported: (() -> Void)?
+    private let inCar: Bool
+    private let card = UIView()
+    private let tabs = UIStackView()
+    private var tabButtons: [UIButton] = []
+    private let table = UITableView(frame: .zero, style: .plain)
+    private let status = UILabel()
+    private var tab = 0
+    private let ink = UIColor(red: 0.93, green: 0.92, blue: 0.89, alpha: 1)
+
+    private struct Row { let title: String; let sub: String; let run: () -> Void }
+
+    // the test mission's points (test_case.sds testMain.lua), checked on the bench: x, y, z
+    private static let places: [(String, Double, Double, Double)] = [
+        ("Маленькая Италия", 117.00, 839.93, -19.76), ("Квартира Джо", 114.35, 841.60, -19.83),
+        ("Бар «Фредди»", -49.18, 740.62, -21.90), ("Магазин Джузеппе", -170.38, 526.14, -16.01),
+        ("Дом Вито (A3)", -651.02, 942.15, -7.96), ("Парк у больницы", -370.82, 843.64, -20.00),
+        ("Церковь", -44.48, -216.95, -14.44), ("Мальтийский сокол", 19.08, -74.72, -15.60),
+        ("Оружейный магазин", 69.44, 139.87, -14.46), ("Центральный парк", -326.78, 254.89, 2.07),
+        ("Площадь Чайнатауна", 341.46, 346.31, -18.81), ("Рыночная аркада", -550.37, -59.98, 1.04),
+        ("Порт", -351.35, -739.41, -21.75), ("Офис Дерека", -348.15, -733.40, -14.89),
+        ("Пирс со скамейками", 565.07, -512.45, -22.70), ("Перекраска", 719.62, -436.00, -19.15),
+        ("Набережная Саутпорта", -1347.78, -199.65, -20.40), ("Бар «Одинокая звезда»", -1386.83, 470.90, -22.13),
+        ("Бар «Хилл оф Тара»", -1146.52, 1591.11, 6.26), ("Файв-Пойнтс", -893.19, 1488.43, -4.81),
+        ("Вокзал Юнион", -574.25, 1604.28, -16.44), ("Свалка Брюски", -81.96, 1737.09, -18.72),
+        ("Заправка", -711.31, 1758.32, -15.03), ("Литейный завод", 1142.86, 1275.18, 0.02),
+    ]
+    private static let weathers: [(String, String)] = [
+        ("День", "DTFreeRideDay"), ("Ночь", "DTFreerideNight"), ("Дождь", "DTFreeRideDayRain"),
+        ("Снегопад", "DTFreeRideDaySnow"), ("Зимний день", "DTFreeRideDayWinter"), ("Ночь, снег", "DTFreeRideNightSnow"),
+    ]
+    private static let gangs: [(String, String)] = [
+        ("italy", "Итальянцы"), ("chinese", "Китайцы"), ("irish", "Ирландцы"), ("bombers", "Бомберы"),
+        ("cars", "Угон машин"), ("end", "Финал"),
+    ]
+    // Rags to Riches jobs: director type, variation, level, gang, the job's name (FRListOfQuests, TextDatabase_RTR)
+    private static let jobs: [(String, Int, Int, String, String)] = [
+        ("destroyShop", 1, 1, "bombers", "Acts of God"),
+        ("destroyShop", 2, 1, "irish", "Fire Play"),
+        ("killEnemy", 1, 1, "bombers", "Dirty Daniel"),
+        ("killEnemy", 2, 3, "bombers", "False Witness"),
+        ("killEnemy", 3, 2, "bombers", "Crossing the Styx"),
+        ("beatThem", 1, 1, "bombers", "Dropping Bombers"),
+        ("smashCars", 1, 1, "bombers", "Bad Valet"),
+        ("smashCars", 2, 2, "bombers", "Trash Swarming"),
+        ("distillery", 1, 4, "bombers", "Brother and Keeper"),
+        ("beatIrish", 1, 1, "irish", "Condign Punishment"),
+        ("destroyHill", 1, 2, "irish", "Pass the Potcheen"),
+        ("cardealer", 1, 1, "cars", "Shubert Pickup Theft"),
+        ("cardealer", 2, 1, "cars", "Shubert 38 Theft"),
+        ("cardealer", 3, 1, "cars", "Smith Coupe Theft"),
+        ("cardealer", 4, 1, "cars", "Smith V8 Theft"),
+        ("cardealer", 5, 1, "cars", "Hank Fuel Truck Theft"),
+        ("cardealer", 6, 2, "cars", "Shubert Hearse Theft"),
+        ("cardealer", 7, 2, "cars", "Walter Coupe Theft"),
+        ("cardealer", 8, 2, "cars", "Smith Deluxe Station Wagon Theft"),
+        ("cardealer", 9, 2, "cars", "Smith Mainline Theft"),
+        ("cardealer", 10, 2, "cars", "GAI 353 Military Truck Theft"),
+        ("cardealer", 11, 3, "cars", "Jefferson Provincial Theft"),
+        ("cardealer", 12, 3, "cars", "Potomac Indian Theft"),
+        ("cardealer", 13, 3, "cars", "Quicksilver Windsor Theft"),
+        ("cardealer", 14, 3, "cars", "Walker Rocket Theft"),
+        ("cardealer", 15, 3, "cars", "Police Bus Theft"),
+        ("cardealer", 16, 4, "cars", "Culver Empire Theft"),
+        ("cardealer", 17, 4, "cars", "Lassiter Series 69 Theft"),
+        ("cardealer", 18, 4, "cars", "Smith Custom Police Theft"),
+        ("cardealer", 19, 4, "cars", "Houston Wasp Theft"),
+        ("cardealer", 20, 4, "cars", "Hank B Truck Theft"),
+        ("cardealer", 21, 5, "cars", "Lassiter Series 75 Hollywood Theft"),
+        ("cardealer", 22, 5, "cars", "Smith Custom 200 Theft"),
+        ("cardealer", 23, 5, "cars", "Shubert Frigate Theft"),
+        ("cardealer", 24, 5, "cars", "Smith Thunderbolt Theft"),
+        ("cardealer", 25, 5, "cars", "Shubert Armored Van Theft"),
+        ("cardealer", 26, 6, "cars", "Shubert Beverly Theft"),
+        ("cardealer", 27, 6, "cars", "Berkley Kingfisher Theft"),
+        ("cardealer", 28, 6, "cars", "Ascot Bailey Theft"),
+        ("cardealer", 29, 6, "cars", "ISW 508 Theft"),
+        ("cardealer", 30, 6, "cars", "Hot Rod Waybar Theft"),
+        ("mansion", 1, 4, "end", "The Big Boss"),
+        ("bombers_06", 1, 2, "bombers", "Bull's-Eye"),
+        ("bombers_09", 1, 3, "bombers", "Overdose"),
+        ("italy_01", 1, 1, "italy", "Lost in Transit"),
+        ("italy_02", 1, 1, "italy", "Trash Tailer"),
+        ("italy_03", 1, 1, "italy", "The Good Word"),
+        ("italy_04", 1, 1, "italy", "Без названия (italy 04)"),
+        ("italy_05", 1, 2, "italy", "I Got the Stones"),
+        ("italy_06", 1, 2, "italy", "In Defense of the Prosecution"),
+        ("italy_07", 1, 2, "italy", "The Lobotomy"),
+        ("italy_08", 1, 3, "italy", "Capo Capping"),
+        ("italy_09", 1, 3, "italy", "Account Closed"),
+        ("chinese_01", 1, 1, "chinese", "Prohibition"),
+        ("chinese_02", 1, 1, "chinese", "No Cheating Allowed"),
+        ("chinese_03", 1, 1, "chinese", "One Step into the Sky"),
+        ("chinese_04", 1, 1, "chinese", "Who Likes Shopping?"),
+        ("chinese_05", 1, 2, "chinese", "Make a Mess of One's Life"),
+        ("chinese_06", 1, 2, "chinese", "Easy Job"),
+        ("irish_03", 1, 1, "irish", "Paddy Wagon"),
+        ("irish_04", 1, 1, "irish", "Forfeit"),
+        ("irish_06", 1, 2, "irish", "Dirty Trick"),
+        ("irish_07", 1, 2, "irish", "Do not Forget to Pay for Insurance"),
+        ("irish_08", 1, 3, "irish", "Refused Ransom"),
+        ("irish_09", 1, 3, "irish", "To Trap a Trapper"),
+        ("chinese_07", 1, 2, "chinese", "Clear Warning"),
+        ("chinese_08", 1, 3, "chinese", "Asian Assassin Assassination"),
+        ("chinese_09", 1, 3, "chinese", "Freedom of Speech"),
+        ("triads", 1, 4, "chinese", "Bang Bang Chicken"),
+        ("italy_10", 1, 4, "italy", "The Don"),
+        ("irish_10", 1, 4, "irish", "Controlled Manslaughter"),
+    ]
+
+    init(frame: CGRect, inCar: Bool) {
+        self.inCar = inCar
+        super.init(frame: frame)
+        backgroundColor = UIColor(white: 0, alpha: 0.55)
+        alpha = 0
+        card.backgroundColor = UIColor(white: 0.05, alpha: 0.985)
+        card.layer.borderColor = ink.withAlphaComponent(0.35).cgColor
+        card.layer.borderWidth = 1
+        card.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(card)
+        let title = UILabel()
+        title.attributedText = NSAttributedString(string: "МОДЫ", attributes: [.kern: 2, .font: LauncherController.serif(22), .foregroundColor: ink])
+        let close = UIButton(type: .custom)
+        close.setTitle("✕  ЗАКРЫТЬ", for: .normal)
+        close.titleLabel?.font = LauncherController.serif(15)
+        close.setTitleColor(ink, for: .normal)
+        close.addAction(UIAction { [weak self] _ in self?.close() }, for: .touchUpInside)
+        tabs.axis = .vertical
+        tabs.spacing = 4
+        for (i, n) in ["ТЕЛЕПОРТ", "ПОГОДА", "ГАРАЖ", "RAGS TO RICHES"].enumerated() {
+            let b = UIButton(type: .custom)
+            b.setTitle(n, for: .normal)
+            b.titleLabel?.font = LauncherController.serif(16)
+            b.contentHorizontalAlignment = .left
+            b.contentEdgeInsets = UIEdgeInsets(top: 7, left: 10, bottom: 7, right: 10)
+            b.addAction(UIAction { [weak self] _ in self?.select(i) }, for: .touchUpInside)
+            tabButtons.append(b)
+            tabs.addArrangedSubview(b)
+        }
+        table.backgroundColor = .clear
+        table.separatorColor = ink.withAlphaComponent(0.15)
+        table.indicatorStyle = .white
+        table.dataSource = self
+        table.delegate = self
+        status.font = LauncherController.table(13)
+        status.textColor = ink.withAlphaComponent(0.7)
+        status.numberOfLines = 2
+        for v in [title, close, tabs, table, status] as [UIView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            card.addSubview(v)
+        }
+        let g = safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            card.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 30),
+            card.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -30),
+            card.topAnchor.constraint(equalTo: g.topAnchor, constant: 16),
+            card.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -16),
+            title.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 18),
+            title.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
+            close.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
+            close.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            tabs.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 10),
+            tabs.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 14),
+            tabs.widthAnchor.constraint(equalToConstant: 190),
+            table.leadingAnchor.constraint(equalTo: tabs.trailingAnchor, constant: 12),
+            table.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
+            table.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 10),
+            table.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -6),
+            status.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 18),
+            status.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -18),
+            status.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -10),
+        ])
+        select(0)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func show() { UIView.animate(withDuration: 0.25) { self.alpha = 1 } }
+    private func close() {
+        UIView.animate(withDuration: 0.2, animations: { self.alpha = 0 }) { _ in
+            self.removeFromSuperview()
+            self.onClose?()
+        }
+    }
+
+    private func select(_ i: Int) {
+        tab = i
+        for (k, b) in tabButtons.enumerated() {
+            b.backgroundColor = k == i ? ink : .clear
+            b.setTitleColor(k == i ? .black : ink, for: .normal)
+        }
+        status.text = [
+            inCar ? "Телепорт работает пешком: выйдите из машины" : "Места из тестовой миссии разработчиков",
+            "Погоды вырезанной свободной езды, меняются сразу",
+            "Машины, оставшиеся в файлах игры: появятся в гараже у старта свободной езды",
+            "Вырезанная карьера в банде, экспериментально. Сначала загрузите режим. Золотые маркеры «Просмотр задания» не нажимайте: их экран в игре не сохранился",
+        ][i]
+        table.reloadData()
+        table.setContentOffset(.zero, animated: false)
+    }
+
+    private var rows: [Row] {
+        switch tab {
+        case 0:
+            return Self.places.map { p in
+                Row(title: p.0, sub: "", run: { [weak self] in
+                    guard let self else { return }
+                    if self.inCar { self.status.text = "Сначала выйдите из машины"; return }
+                    self.lua(String(format: "local p = game.game:GetActivePlayer() p:SetPos(Math:newVector(%.2f, %.2f, %.2f)) return \"ok\"", p.1, p.2, p.3 + 0.3)) { _ in }
+                    self.onTeleported?()
+                    self.close()
+                })
+            }
+        case 1:
+            return Self.weathers.map { w in
+                Row(title: w.0, sub: "", run: { [weak self] in
+                    self?.lua("game.gfx:SetWeatherTemplate(\"\(w.1)\") return \"ok\"") { r in self?.status.text = r == "ok" ? "Погода: \(w.0)" : "Не вышло: \(r)" }
+                })
+            }
+        case 2:
+            return [
+                Row(title: "Walker Rocket", sub: "В гараж. Проверено: выезжает и едет", run: { [weak self] in
+                    self?.lua("return tostring(game.garage:CheatAddCar(\"Walker_Rocket\", true))") { r in
+                        self?.status.text = r == "true" ? "Walker Rocket в гараже. Гараж — у старта свободной езды" : "Не вышло: \(r)"
+                    }
+                }),
+                Row(title: "К гаражу", sub: "Телепорт к воротам гаража", run: { [weak self] in
+                    guard let self else { return }
+                    if self.inCar { self.status.text = "Сначала выйдите из машины"; return }
+                    self.lua("game.game:GetActivePlayer():SetPos(Math:newVector(66.3, 912.47, -19.56)) return \"ok\"") { _ in }
+                    self.onTeleported?()
+                    self.close()
+                }),
+            ]
+        default:
+            var r = [Row(title: "Загрузить Rags to Riches", sub: "Около минуты. Вито перенесёт на базу, задания станут доступны", run: { [weak self] in
+                self?.lua("game.sds:ActivateStreamMapLine(\"fr_director_load\") return \"ok\"") { r in
+                    self?.status.text = r == "ok" ? "Режим загружается. Через минуту выберите задание" : "Не вышло: \(r)"
+                }
+            })]
+            for g in Self.gangs {
+                for j in Self.jobs where j.3 == g.0 {
+                    r.append(Row(title: j.4, sub: "\(g.1) · уровень \(j.2)", run: { [weak self] in self?.startJob(j.0, j.1, j.4) }))
+                }
+            }
+            return r
+        }
+    }
+
+    private func startJob(_ t: String, _ v: Int, _ name: String) {
+        let chunk = "if not game.entitywrapper:GetEntityByName(\"RTR_ARROW_00\") then return \"nodir\" end "
+            + "if not RTR then (function()\n" + Self.rtrRecipe + "\nend)() end return RTR.Start(\"\(t)\", \(v))"
+        lua(chunk) { [weak self] r in
+            guard let self else { return }
+            if r == "nodir" {
+                self.status.text = "Сначала «Загрузить Rags to Riches» и подождите минуту"
+            } else if r.hasPrefix("started") {
+                self.status.text = "Задание «\(name)» началось: цель на экране"
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { self.close() }
+            } else if r.hasPrefix("busy") {
+                self.status.text = "Сначала закончите текущее задание"
+            } else {
+                self.status.text = "Не вышло: \(r)"
+            }
+        }
+    }
+
+    // ---- Lua into the game: lua_cmd.lua in Documents (the game's working folder), its answer from lua_out.txt ----
+    private func lua(_ chunk: String, _ done: @escaping (String) -> Void) {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let cmd = docs.appendingPathComponent("lua_cmd.lua"), out = docs.appendingPathComponent("lua_out.txt")
+        let tmp = docs.appendingPathComponent("lua_cmd.tmp")
+        try? FileManager.default.removeItem(at: out)
+        do {
+            try chunk.data(using: .utf8)!.write(to: tmp)
+            _ = try? FileManager.default.removeItem(at: cmd)
+            try FileManager.default.moveItem(at: tmp, to: cmd)  // whole, never half-written under the game's reader
+        } catch {
+            done("error: \(error.localizedDescription)")
+            return
+        }
+        status.text = "…"
+        var tries = 0
+        func poll() {
+            tries += 1
+            if let s = try? String(contentsOf: out, encoding: .utf8) {
+                let lines = s.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+                let st = lines.first.map(String.init) ?? "1"
+                let body = lines.count > 1 ? String(lines[1]).trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                done(st == "0" ? body : "error: \(body)")
+                return
+            }
+            if tries > 30 { done("игра не ответила (пауза?)"); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { poll() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { poll() }
+    }
+
+    // ---- table ----
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { rows.count }
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let c = tableView.dequeueReusableCell(withIdentifier: "r") ?? UITableViewCell(style: .subtitle, reuseIdentifier: "r")
+        let r = rows[indexPath.row]
+        c.backgroundColor = .clear
+        c.textLabel?.text = r.title
+        c.textLabel?.font = LauncherController.table(17, .medium)
+        c.textLabel?.textColor = ink
+        c.detailTextLabel?.text = r.sub.isEmpty ? nil : r.sub
+        c.detailTextLabel?.font = LauncherController.table(13)
+        c.detailTextLabel?.textColor = ink.withAlphaComponent(0.6)
+        let sel = UIView()
+        sel.backgroundColor = ink.withAlphaComponent(0.2)
+        c.selectedBackgroundView = sel
+        return c
+    }
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        UISelectionFeedbackGenerator().selectionChanged()
+        rows[indexPath.row].run()
+    }
+
+    // Rags to Riches without its job screen (found on the bench): this Lua state plays the director's part. The job's
+    // script sends Loaded to the QuestDirector id, gets OnLoadedFresh (variation, difficulty) back, looks up a quest
+    // named "main" and at the end sends Finished; the job's stream line is unloaded 10 s later (unloading a running
+    // job restarts the game). Needs fr_director_load first (job markers, texts).
+    static let rtrRecipe = #"""
+-- Rags to Riches jobs (from FRListOfQuests in fr_game_director.sds; names from TextDatabase_RTR.dat, English)
+-- t = director quest type, v = variation, name/desc = text ids, lvl = level, gang = pyramid, at = start trigger (x,y,z)
+RTR_LINES = {
+  beatIrish = {"fr_beat_irish_load", "fr_beat_irish_unload"},
+  beatThem = {"fr_beat_them_load", "fr_beat_them_unload"},
+  bombers_06 = {"fr_bomber_m06_load", "fr_bomber_m06_unload"},
+  bombers_09 = {"fr_bomber_m09_load", "fr_bomber_m09_unload"},
+  cardealer = {"rtr_cardealer_load", "rtr_cardealer_unload"},
+  chinese_01 = {"fr_chinese_m01_load", "fr_chinese_m01_unload"},
+  chinese_02 = {"fr_chinese_m02_load", "fr_chinese_m02_unload"},
+  chinese_03 = {"fr_chinese_m03_load", "fr_chinese_m03_unload"},
+  chinese_04 = {"fr_chinese_m04_load", "fr_chinese_m04_unload"},
+  chinese_05 = {"fr_chinese_m05_load", "fr_chinese_m05_unload"},
+  chinese_06 = {"fr_chinese_m06_load", "fr_chinese_m06_unload"},
+  chinese_07 = {"fr_chinese_m07_load", "fr_chinese_m07_unload"},
+  chinese_08 = {"fr_chinese_m08_load", "fr_chinese_m08_unload"},
+  chinese_09 = {"fr_chinese_m09_load", "fr_chinese_m09_unload"},
+  destroyGas = {"fr_destroy_gas_load", "fr_destroy_gas_unload"},
+  destroyHill = {"fr_destroy_hill_load", "fr_destroy_hill_unload"},
+  destroyShop = {"fr_destroy_shop_load", "fr_destroy_shop_unload"},
+  distillery = {"fr_distillery_load", "fr_distillery_unload"},
+  irish_03 = {"fr_irish_m03_load", "fr_irish_m03_unload"},
+  irish_04 = {"fr_irish_m04_load", "fr_irish_m04_unload"},
+  irish_06 = {"fr_irish_m06_load", "fr_irish_m06_unload"},
+  irish_07 = {"fr_irish_m07_load", "fr_irish_m07_unload"},
+  irish_08 = {"fr_irish_m08_load", "fr_irish_m08_unload"},
+  irish_09 = {"fr_irish_m09_load", "fr_irish_m09_unload"},
+  irish_10 = {"fr_irish_m10_load", "fr_irish_m10_unload"},
+  italy_01 = {"fr_italian_m01_load", "fr_italian_m01_unload"},
+  italy_02 = {"fr_italian_m02_load", "fr_italian_m02_unload"},
+  italy_03 = {"fr_italian_m03_load", "fr_italian_m03_unload"},
+  italy_04 = {"fr_italian_m04_load", "fr_italian_m04_unload"},
+  italy_05 = {"fr_italian_m05_load", "fr_italian_m05_unload"},
+  italy_06 = {"fr_italian_m06_load", "fr_italian_m06_unload"},
+  italy_07 = {"fr_italian_m07_load", "fr_italian_m07_unload"},
+  italy_08 = {"fr_italian_m08_load", "fr_italian_m08_unload"},
+  italy_09 = {"fr_italian_m09_load", "fr_italian_m09_unload"},
+  italy_10 = {"fr_boss_port_load", "fr_boss_port_unload"},
+  killEnemy = {"fr_kill_enemy_load", "fr_kill_enemy_unload"},
+  mansion = {"fr_masion_load", "fr_masion_unload"},
+  smashCars = {"fr_smash_cars_load", "fr_smash_cars_unload"},
+  triads = {"fr_chinese_m10_load", "fr_chinese_m10_unload"},
+  tutorial = {"fr_prison_load", "fr_prison_unload"},
+}
+RTR_JOBS = {
+  {t = "destroyShop", v = 1, name = "2150130001", desc = "2153130001", lvl = 1, gang = "bombers", at = {-1474,-190,-20}}, -- Acts of God
+  {t = "destroyShop", v = 2, name = "2150310001", desc = "2153310001", lvl = 1, gang = "irish", at = {-1172,1365,-14}}, -- Fire Play
+  {t = "killEnemy", v = 1, name = "2150140001", desc = "2153140001", lvl = 1, gang = "bombers", at = {-1379,587,-23}}, -- Dirty Daniel
+  {t = "killEnemy", v = 2, name = "2150180001", desc = "2153180001", lvl = 3, gang = "bombers", at = {-1433,-30,-18}}, -- False Witness
+  {t = "killEnemy", v = 3, name = "2150170001", desc = "2153170001", lvl = 2, gang = "bombers", at = {-1401,802,-13}}, -- Crossing the Styx
+  {t = "beatThem", v = 1, name = "2150110001", desc = "2153110001", lvl = 1, gang = "bombers", at = {-1256,291,-24}}, -- Dropping Bombers
+  {t = "smashCars", v = 1, name = "2150120001", desc = "2153120001", lvl = 1, gang = "bombers", at = {-1508,367,-21}}, -- Bad Valet
+  {t = "smashCars", v = 2, name = "2150150001", desc = "2153150001", lvl = 2, gang = "bombers", at = {-1491,-257,-20}}, -- Trash Swarming
+  {t = "destroyGas", v = 1, name = "2150990000", desc = "2151990000", lvl = 1, gang = "bombers", at = {460,-330,-20}}, -- Unlock all missions
+  {t = "distillery", v = 1, name = "2150200001", desc = "2153200001", lvl = 4, gang = "bombers", at = {-1555,-289,-20}}, -- Brother and Keeper
+  {t = "beatIrish", v = 1, name = "2150320001", desc = "2153320001", lvl = 1, gang = "irish", at = {-1056,1454,-4}}, -- Condign Punishment
+  {t = "destroyHill", v = 1, name = "2150350001", desc = "2153350001", lvl = 2, gang = "irish", at = {-1228,1487,-5}}, -- Pass the Potcheen
+  {t = "cardealer", v = 1, name = "2150510001", desc = "2153510001", lvl = 1, gang = "cars", at = {-784,-455,-24}}, -- Shubert Pickup Theft
+  {t = "cardealer", v = 2, name = "2150510011", desc = "2153510011", lvl = 1, gang = "cars", at = {-559,-113,-0}}, -- Shubert 38 Theft
+  {t = "cardealer", v = 3, name = "2150510021", desc = "2153510021", lvl = 1, gang = "cars", at = {33,-129,-18}}, -- Smith Coupe Theft
+  {t = "cardealer", v = 4, name = "2150510031", desc = "2153510031", lvl = 1, gang = "cars", at = {280,-301,-20}}, -- Smith V8 Theft
+  {t = "cardealer", v = 5, name = "2150510041", desc = "2153510041", lvl = 1, gang = "cars", at = {580,-135,-20}}, -- Hank Fuel Truck Theft
+  {t = "cardealer", v = 6, name = "2150520001", desc = "2153520001", lvl = 2, gang = "cars", at = {112,-272,-20}}, -- Shubert Hearse Theft
+  {t = "cardealer", v = 7, name = "2150520011", desc = "2153520011", lvl = 2, gang = "cars", at = {-1598,1678,-0}}, -- Walter Coupe Theft
+  {t = "cardealer", v = 8, name = "2150520021", desc = "2153520021", lvl = 2, gang = "cars", at = {-1419,1326,-14}}, -- Smith Deluxe Station Wagon Theft
+  {t = "cardealer", v = 9, name = "2150520031", desc = "2153520031", lvl = 2, gang = "cars", at = {-274,1638,-23}}, -- Smith Mainline Theft
+  {t = "cardealer", v = 10, name = "2150520041", desc = "2153520041", lvl = 2, gang = "cars", at = {-515,1585,-16}}, -- GAI 353 Military Truck Theft
+  {t = "cardealer", v = 11, name = "2150530001", desc = "2153530001", lvl = 3, gang = "cars", at = {-56,835,-24}}, -- Jefferson Provincial Theft
+  {t = "cardealer", v = 12, name = "2150530011", desc = "2153530011", lvl = 3, gang = "cars", at = {-750,892,-19}}, -- Potomac Indian Theft
+  {t = "cardealer", v = 13, name = "2150530021", desc = "2153530021", lvl = 3, gang = "cars", at = {512,751,-21}}, -- Quicksilver Windsor Theft
+  {t = "cardealer", v = 14, name = "2150530031", desc = "2153530031", lvl = 3, gang = "cars", at = {-1697,586,-20}}, -- Walker Rocket Theft
+  {t = "cardealer", v = 15, name = "2150530041", desc = "2153530041", lvl = 3, gang = "cars", at = {-413,-477,-18}}, -- Police Bus Theft
+  {t = "cardealer", v = 16, name = "2150540001", desc = "2153540001", lvl = 4, gang = "cars", at = {438,227,-20}}, -- Culver Empire Theft
+  {t = "cardealer", v = 17, name = "2150540011", desc = "2153540011", lvl = 4, gang = "cars", at = {-1336,202,-24}}, -- Lassiter Series 69 Theft
+  {t = "cardealer", v = 18, name = "2150540021", desc = "2153540021", lvl = 4, gang = "cars", at = {-464,530,1}}, -- Smith Custom Police Theft
+  {t = "cardealer", v = 19, name = "2150540031", desc = "2153540031", lvl = 4, gang = "cars", at = {697,848,-12}}, -- Houston Wasp Theft
+  {t = "cardealer", v = 20, name = "2150540041", desc = "2153540041", lvl = 4, gang = "cars", at = {708,768,-12}}, -- Hank B Truck Theft
+  {t = "cardealer", v = 21, name = "2150550001", desc = "2153550001", lvl = 5, gang = "cars", at = {-492,-303,-10}}, -- Lassiter Series 75 Hollywood Theft
+  {t = "cardealer", v = 22, name = "2150550011", desc = "2153550011", lvl = 5, gang = "cars", at = {56,576,-20}}, -- Smith Custom 200 Theft
+  {t = "cardealer", v = 23, name = "2150550021", desc = "2153550021", lvl = 5, gang = "cars", at = {-494,1040,26}}, -- Shubert Frigate Theft
+  {t = "cardealer", v = 24, name = "2150550031", desc = "2153550031", lvl = 5, gang = "cars", at = {-1569,-192,-20}}, -- Smith Thunderbolt Theft
+  {t = "cardealer", v = 25, name = "2150550041", desc = "2153550041", lvl = 5, gang = "cars", at = {-300,-29,-8}}, -- Shubert Armored Van Theft
+  {t = "cardealer", v = 26, name = "2150560001", desc = "2153560001", lvl = 6, gang = "cars", at = {-96,650,-20}}, -- Shubert Beverly Theft
+  {t = "cardealer", v = 27, name = "2150560011", desc = "2153560011", lvl = 6, gang = "cars", at = {-1341,1679,10}}, -- Berkley Kingfisher Theft
+  {t = "cardealer", v = 28, name = "2150560021", desc = "2153560021", lvl = 6, gang = "cars", at = {-197,49,-11}}, -- Ascot Bailey Theft
+  {t = "cardealer", v = 29, name = "2150560031", desc = "2153560031", lvl = 6, gang = "cars", at = {150,1206,63}}, -- ISW 508 Theft
+  {t = "cardealer", v = 30, name = "2150560041", desc = "2153560041", lvl = 6, gang = "cars", at = {-137,1254,62}}, -- Hot Rod Waybar Theft
+  {t = "mansion", v = 1, name = "2150900001", desc = "2153900001", lvl = 4, gang = "end", at = {-1602,967,-5}}, -- The Big Boss
+  {t = "bombers_06", v = 1, name = "2150160001", desc = "2153160001", lvl = 2, gang = "bombers", at = {-1328,836,-19}}, -- Bull's-Eye
+  {t = "bombers_09", v = 1, name = "2150190001", desc = "2153190001", lvl = 3, gang = "bombers", at = {-1685,131,-7}}, -- Overdose
+  {t = "italy_01", v = 1, name = "2150010001", desc = "2153010001", lvl = 1, gang = "italy", at = {381,-269,-20}}, -- Lost in Transit
+  {t = "italy_02", v = 1, name = "2150020001", desc = "2153020001", lvl = 1, gang = "italy", at = {-66,-278,-14}}, -- Trash Tailer
+  {t = "italy_03", v = 1, name = "2150030001", desc = "2153030001", lvl = 1, gang = "italy", at = {-196,368,-6}}, -- The Good Word
+  {t = "italy_04", v = 1, name = "2150040001", desc = "2153040001", lvl = 1, gang = "italy", at = {-671,899,-19}}, -- XXX
+  {t = "italy_05", v = 1, name = "2150050001", desc = "2153050001", lvl = 2, gang = "italy", at = {375,1103,65}}, -- I Got the Stones
+  {t = "italy_06", v = 1, name = "2150060001", desc = "2153060001", lvl = 2, gang = "italy", at = {51,-186,-20}}, -- In Defense of the Prosecution
+  {t = "italy_07", v = 1, name = "2150070001", desc = "2153070001", lvl = 2, gang = "italy", at = {-24,503,-20}}, -- The Lobotomy
+  {t = "italy_08", v = 1, name = "2150080001", desc = "2153080001", lvl = 3, gang = "italy", at = {-332,237,-5}}, -- Capo Capping
+  {t = "italy_09", v = 1, name = "2150090001", desc = "2153090001", lvl = 3, gang = "italy", at = {-731,785,-19}}, -- Account Closed
+  {t = "chinese_01", v = 1, name = "2150210001", desc = "2153210001", lvl = 1, gang = "chinese", at = {256,369,-21}}, -- Prohibition
+  {t = "chinese_02", v = 1, name = "2150220001", desc = "2153220001", lvl = 1, gang = "chinese", at = {259,457,-21}}, -- No Cheating Allowed
+  {t = "chinese_03", v = 1, name = "2150230001", desc = "2153230001", lvl = 1, gang = "chinese", at = {250,522,-20}}, -- One Step into the Sky
+  {t = "chinese_04", v = 1, name = "2150240001", desc = "2153240001", lvl = 1, gang = "chinese", at = {405,337,-20}}, -- Who Likes Shopping?
+  {t = "chinese_05", v = 1, name = "2150250001", desc = "2153250001", lvl = 2, gang = "chinese", at = {418,471,-23}}, -- Make a Mess of One's Life
+  {t = "chinese_06", v = 1, name = "2150260001", desc = "2153260001", lvl = 2, gang = "chinese", at = {257,286,-22}}, -- Easy Job
+  {t = "irish_03", v = 1, name = "2150330001", desc = "2153330001", lvl = 1, gang = "irish", at = {-935,1599,5}}, -- Paddy Wagon
+  {t = "irish_04", v = 1, name = "2150340001", desc = "2153340001", lvl = 1, gang = "irish", at = {-71,1594,-23}}, -- Forfeit
+  {t = "irish_06", v = 1, name = "2150360001", desc = "2153360001", lvl = 2, gang = "irish", at = {-408,1691,-23}}, -- Dirty Trick
+  {t = "irish_07", v = 1, name = "2150370001", desc = "2153370001", lvl = 2, gang = "irish", at = {-757,1638,-15}}, -- Do not Forget to Pay for Insurance
+  {t = "irish_08", v = 1, name = "2150380001", desc = "2153380001", lvl = 3, gang = "irish", at = {-1402,1568,4}}, -- Refused Ransom
+  {t = "irish_09", v = 1, name = "2150390001", desc = "2153390001", lvl = 3, gang = "irish", at = {-680,1871,-15}}, -- To Trap a Trapper
+  {t = "chinese_07", v = 1, name = "2150270001", desc = "2153270001", lvl = 2, gang = "chinese", at = {282,206,-22}}, -- Clear Warning
+  {t = "chinese_08", v = 1, name = "2150280001", desc = "2153280001", lvl = 3, gang = "chinese", at = {-210,1245,54}}, -- Asian Assassin Assassination
+  {t = "chinese_09", v = 1, name = "2150290001", desc = "2153290001", lvl = 3, gang = "chinese", at = {400,-190,-7}}, -- Freedom of Speech
+  {t = "triads", v = 1, name = "2150300001", desc = "2153300001", lvl = 4, gang = "chinese", at = {131,317,-21}}, -- Bang Bang Chicken
+  {t = "italy_10", v = 1, name = "2150100001", desc = "2153100001", lvl = 4, gang = "italy", at = {52,-637,-20}}, -- The Don
+  {t = "irish_10", v = 1, name = "2150400001", desc = "2153400001", lvl = 4, gang = "irish", at = {1195,1102,1}}, -- Controlled Manslaughter
+  {t = "tutorial", v = 1, name = "2150800001", desc = "2153800001", lvl = 1, gang = "tutorial", at = {46,43,300}}, -- Too Easy to Believe
+}
+
+-- Director replica. Run in the free-ride Lua state AFTER fr_director_load has finished loading (that line replaces the
+-- free-ride Lua state, so anything created before it is gone). One communicator plays the QuestDirector role.
+RTR = {log = {}, done = {}}
+local function L(s) RTR.log[#RTR.log + 1] = s end
+function RTR.Find(t, v) for i, j in ipairs(RTR_JOBS) do if j.t == t and j.v == v then return j end end end
+function RTR.Start(t, v)
+  if RTR.job then return "busy: " .. RTR.job.t end
+  local j = RTR.Find(t, v or 1)
+  if not j then return "no job " .. tostring(t) end
+  local C = common.messages.Cmd
+  if not RTR.com then
+    RTR.com = LokaceImplement.Create(common.messages.Id.QuestDirector)
+    RTR.com.Loaded = function(self, commID)        -- the job's script is up: tell it to start
+      L("Loaded " .. tostring(commID))
+      RTR.com:SendTo(commID, C.Code.OnLoadedFresh, RTR.job.v, 1)  -- (variation, difficulty)
+    end
+    RTR.com.Finished = function(self, sender, result) -- 1 (or 2) success, else failed
+      local job = RTR.job
+      L("Finished " .. tostring(result))
+      if result == 1 or result == 2 then
+        RTR.quest:SetState(enums.QuestStates.E_QUESTSTATE_FINISHED)
+        game.game:GetActivePlayer():InventoryAddMoney(job.lvl * 100000)  -- cents: $1000 per level
+        RTR.done[job.t .. "_" .. job.v] = true
+      else
+        RTR.quest:SetState(enums.QuestStates.E_QUESTSTATE_FAILED)
+      end
+      -- unload only after the job script has finished its own clean-up: unloading a running job restarts the game
+      DelayBuffer:Insert(function() game.sds:ActivateStreamMapLine(RTR_LINES[job.t][2]) RTR.job = nil L("unloaded " .. job.t) end, {}, 10000, 1, false)  -- delay in ms
+    end
+  end
+  RTR.job = j
+  RTR.quest = game.quests:NewQuest(0, 0, true, "main", j.desc)   -- job scripts look this quest up by the name "main"
+  RTR.quest:SetName("main")
+  RTR.quest:SetDescriptionTextId(j.desc)
+  RTR.quest:SetState(enums.QuestStates.E_QUESTSTATE_IN_PROGRESS)
+  game.quests:AddQuest(RTR.quest)
+  game.quests:SetActiveQuest(RTR.quest)
+  game.sds:ActivateStreamMapLine(RTR_LINES[t][1])
+  return "started " .. t .. " " .. tostring(v or 1)
+end
+"""#
 }

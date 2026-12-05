@@ -83,3 +83,23 @@ names, scripts or table entries are left and the data it needs is not in this co
 | Gamescom demo | `script/demo05.sds` (`Demo_05_Main`, `CON_DEMO` start points, city-limit blockers), `skies/gamescomdemo.sds` | Not tried. |
 | Player model VITNAH_T | `player/vitnah_t.sds` | Crashes the game when put on (call into a heap address from 0x115db69): incomplete data. Excluded. |
 | Player models JOED2, JOEL2, JOEKSL, VITTEL_KAB, VITUKL_KN | `player/*.sds` | Not tried (the run stopped at VITNAH_T). Not offered. |
+
+## Second pass (1.2.16): what the in-game Mods menu brings back
+
+Four parallel investigations on the macOS bench (notes kept outside the repo). What the iOS in-game **Mods** button
+(free ride started from the launcher's МОДЫ only) now runs, all as Lua through `lua_cmd.lua` (m2_script.cpp):
+
+| What | How | Bench result |
+|---|---|---|
+| **Rags to Riches jobs** | `ActivateStreamMapLine("fr_director_load")` (job markers, RtR texts; replaces the free-ride Lua state), then a director replica in the new state: a QuestDirector communicator answers the job script's `Loaded` with `OnLoadedFresh (variation, 1)`, creates the quest "main" it looks up, rewards on `Finished` and unloads the job's line 10 s later. 71 jobs (gangs, car thefts, the mansion finale) | "Lost in Transit" played to the end (reward, unload, no restart); others start and show their objective. Experimental: the director's own gold markers still open its missing dialog (it hangs), ranks are an empty script, unloading a running job restarts the game |
+| **Teleports** | the test mission's named points, `SetPos` | 24 of the 58 points in the menu; far jumps need a key press to stream in (the overlay sends W) |
+| **Weather** | `game.gfx:SetWeatherTemplate` with the six `DTFreeRide*` templates | rain, snow, night seen on screen; chapter and Gamescom templates do nothing (their skies are not loaded) |
+| **Walker Rocket** | `game.garage:CheatAddCar("Walker_Rocket", true)`; `cars/walker_rocket.sds` exists in this copy | taken out of the garage and driven |
+
+Still not playable, and why:
+- **Half-track**: `half_track_pha.sds` lacks the effects and collision resources every drivable car has; the garage shows no model and won't take it out.
+- **Wheels on Fire** (cut chapter 9 side job, a Gamescom 2009 build of the cut chapter 4 job "Hot Wheels"): its three archives load only by patching the stream map in memory; the objective and night come up, but its guards, cars and garage props have no loaders (about ten missing stream lines).
+- **Developer test mission**: an automatic stress test (video, teleport, outfit, season, weather in a loop) that also writes save slots; its 58 points are what the teleports use.
+- **Gamescom demo** (chapter 5 opening): no stream line loads `demo05.sds`, its cutscenes are not in the game.
+- **Cheat screen**: no GUI layout for it is left; the four garage cheats are all the Lua side has.
+- **Unused interiors** `vitovila`, `pizzeria`, `construction_strecha`, `m09eventfactoryshop`, `sicily_crash` and the characters `frank`, `brianv2`, `joebryl`, `vitmat`, `pepeobd`: in no load table; Lua can't load or spawn them. Most other "unused" interiors are loaded by the game's own city-shop table.

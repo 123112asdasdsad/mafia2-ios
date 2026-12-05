@@ -288,6 +288,10 @@ final class LauncherController: UIViewController {
 
     // The port's updates, newest first (shown on the main screen and under НОВОСТИ).
     static let news: [(v: String, ru: [String], en: [String])] = [
+        ("1.2.16", ["Rags to Riches: вырезанная карьера в банде — 71 задание запускаются из меню модов (экспериментально)",
+                    "Кнопка «Моды» в свободной езде: телепорт по 24 местам, 6 погод, Walker Rocket в гараж"],
+                   ["Rags to Riches: the cut gang career, 71 jobs started from the mods menu (experimental)",
+                    "A Mods button in the free ride: 24 places to jump to, 6 weathers, a Walker Rocket for the garage"]),
         ("1.2.15", ["Отдельное меню «Моды»: свободная езда, «начать заново» и что ещё нашлось в файлах игры", "5 новых костюмов из файлов игры: два для Вито и три для Джо", "Звуки и вибрация в лаунчере (отключаются в настройках)"],
                    ["A separate Mods menu: Free Ride, Start over, and what else was found in the game files", "5 more outfits from the game files: two for Vito, three for Joe", "Sounds and vibration in the launcher (can be switched off in the settings)"]),
         ("1.2.14", ["Кнопка «Свободная езда» в лаунчере: сразу в вырезанный режим, без меню игры", "Свободная езда хранит свои сохранения отдельно: сюжет не затирается"],
@@ -529,14 +533,18 @@ final class LauncherController: UIViewController {
         let ride = PanelCard(), found = PanelCard()
         bind { [unowned self] in
             ride.set(title: t("СВОБОДНАЯ ЕЗДА", "FREE RIDE"), tag: t("МОД", "MOD"), lines: [
-                t("Вырезанный режим, оставшийся в файлах игры: летний Эмпайр-Бей без заданий", "The cut mode left in the game files: summer Empire Bay, no missions"),
-                t("$500 и все машины в гараже, магазины, оружейники и карта работают", "$500 and every car in the garage; shops, gun stores and the map work"),
-                t("Свои сохранения: сюжет в «Играть» не затирается", "Saves of its own: the story under Play is never overwritten")])
+                t("Вырезанный режим из файлов игры: летний Эмпайр-Бей, все машины в гараже, свои сохранения",
+                  "The cut mode from the game files: summer Empire Bay, every car in the garage, saves of its own"),
+                t("В игре кнопка «Моды»: телепорт по 24 местам, 6 погод, Walker Rocket в гараж",
+                  "In the game, the Mods button: 24 places to jump to, 6 weathers, a Walker Rocket for the garage"),
+                t("Rags to Riches — вырезанная карьера в банде: 71 задание за итальянцев, китайцев, ирландцев, бомберов и угон машин (экспериментально)",
+                  "Rags to Riches, the cut gang career: 71 jobs for the Italians, Chinese, Irish, Bombers and car thefts (experimental)")])
             found.set(title: t("НАЙДЕНО, НО НЕ ИГРАБЕЛЬНО", "FOUND, NOT PLAYABLE"), tag: nil, lines: [
-                t("Rags to Riches (карьера в банде): сценарии и задания есть, но экрана заданий и вступительного видео в игре нет",
-                  "Rags to Riches (a gang career): scripts and jobs are there, but the job screen and the intro video are not"),
-                t("Полугусеничный грузовик: есть в таблице машин, езда не проверена", "A half-track: in the vehicle table, driving not checked"),
-                t("Тестовая миссия разработчиков и демо с Gamescom: без входа и без части данных", "The developers' test mission and the Gamescom demo: no way in, part of the data missing")])
+                t("«Wheels on Fire» (побочка 9-й главы): цель появляется, но охраны и машин в файлах нет",
+                  "Wheels on Fire (a chapter 9 side job): the objective comes up, but its guards and cars are not in the files"),
+                t("Полугусеничный грузовик: в архиве не хватает данных, из гаража не выезжает", "A half-track: its archive is incomplete, it never leaves the garage"),
+                t("Тестовая миссия разработчиков — автоматический стресс-тест, демо с Gamescom — без своих роликов",
+                  "The developers' test mission is an automatic stress test; the Gamescom demo lacks its cutscenes")])
         }
         choice(md, ("Свободная езда", "Free Ride"), key: "freeRideFresh", [("Продолжить", "Continue"), ("Начать заново", "Start over")], def: 0,
                sub: ("Начать заново: сохранение свободной езды удаляется при запуске. Сюжет не трогается",

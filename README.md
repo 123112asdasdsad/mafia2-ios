@@ -9,7 +9,7 @@
 [Русский](README.ru.md) · English
 
 ![iOS 17+](https://img.shields.io/badge/iOS-17%2B-black?style=flat-square&logo=apple)
-![Version](https://img.shields.io/badge/version-1.2.15-b3261e?style=flat-square)
+![Version](https://img.shields.io/badge/version-1.2.16-b3261e?style=flat-square)
 ![Graphics](https://img.shields.io/badge/graphics-DXVK%20%E2%86%92%20MoltenVK%20%E2%86%92%20Metal-444?style=flat-square)
 ![Status](https://img.shields.io/badge/status-beta-d4a017?style=flat-square)
 
@@ -95,6 +95,7 @@ Every button can be moved in the layout editor (Menu → Edit buttons).
 
 The launcher's **News** page lists every update. Recent ones:
 
+- **1.2.16**: Rags to Riches, the cut gang career: 71 jobs started from an in-game Mods menu (experimental), plus teleports, weather and a Walker Rocket.
 - **1.2.15**: a separate Mods menu (Free Ride with Start over, 5 more outfits, and what else was found in the game files), sounds and vibration in the launcher.
 - **1.2.14**: a Free Ride button in the launcher: straight into the cut free ride, in a profile of its own so the story save is never touched.
 - **1.2.13**: no more frozen controls while driving, and gamepad-like vibration with two motors and a smooth road hum.
