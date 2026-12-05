@@ -58,6 +58,7 @@ final class LauncherController: UIViewController {
     var done = false
     private let d = UserDefaults.standard
     private var leaving = false
+    private var freeRide = false  // the Free Ride button: this start goes straight into the cut free ride (mod)
 
     static let ink = UIColor(red: 0.93, green: 0.92, blue: 0.89, alpha: 1)
     static let dim = UIColor(red: 0.93, green: 0.92, blue: 0.89, alpha: 0.5)
@@ -198,13 +199,20 @@ final class LauncherController: UIViewController {
         menuStack.spacing = 4
         menuStack.translatesAutoresizingMaskIntoConstraints = false
         home.addSubview(menuStack)
-        let names = [("ИГРАТЬ", "PLAY"), ("НАСТРОЙКИ", "SETTINGS"), ("НОВОСТИ", "NEWS"), ("ОБ ИГРЕ", "ABOUT")]
+        let names = [("ИГРАТЬ", "PLAY"), ("СВОБОДНАЯ ЕЗДА", "FREE RIDE"), ("НАСТРОЙКИ", "SETTINGS"), ("НОВОСТИ", "NEWS"), ("ОБ ИГРЕ", "ABOUT")]
         for (i, n) in names.enumerated() {
             let b = UIButton(type: .custom)
             b.titleLabel?.font = Self.serif(i == 0 ? 27 : 23)
             b.contentHorizontalAlignment = .left
             b.contentEdgeInsets = UIEdgeInsets(top: 4, left: 14, bottom: 4, right: 18)
-            bind { [unowned self, unowned b] in b.setTitle(t(n.0, n.1), for: .normal); b.sizeToFit() }
+            bind { [unowned self, unowned b] in
+                b.setTitle(t(n.0, n.1), for: .normal)
+                if i == 1 {  // the mod's own start: marked as one, smaller than Play
+                    b.titleLabel?.font = Self.serif(21)
+                    b.setTitle(t(n.0, n.1) + "  ·  " + t("МОД", "MOD"), for: .normal)
+                }
+                b.sizeToFit()
+            }
             b.addAction(UIAction { [weak self] _ in self?.tapItem(i) }, for: .touchUpInside)
             b.addAction(UIAction { [weak self] _ in self?.select(i, animated: true) }, for: .touchDown)
             items.append(b)
@@ -217,7 +225,7 @@ final class LauncherController: UIViewController {
             home.addSubview(v)
         }
         newsBody.numberOfLines = 0
-        newsTap.addAction(UIAction { [weak self] _ in self?.select(2, animated: true); self?.tapItem(2) }, for: .touchUpInside)
+        newsTap.addAction(UIAction { [weak self] _ in self?.select(3, animated: true); self?.tapItem(3) }, for: .touchUpInside)
         let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         bind { [unowned self] in
             newsTabLabel.attributedText = NSAttributedString(string: t("НОВОЕ В \(v)", "NEW IN \(v)"), attributes: [.kern: 1.2, .font: Self.serif(19), .foregroundColor: Self.ink])
@@ -280,6 +288,8 @@ final class LauncherController: UIViewController {
 
     // The port's updates, newest first (shown on the main screen and under НОВОСТИ).
     static let news: [(v: String, ru: [String], en: [String])] = [
+        ("1.2.14", ["Кнопка «Свободная езда» в лаунчере: сразу в вырезанный режим, без меню игры", "Свободная езда хранит свои сохранения отдельно: сюжет не затирается"],
+                   ["A Free Ride button in the launcher: straight into the cut mode, no game menus", "Free Ride keeps its own saves: the story is never overwritten"]),
         ("1.2.13", ["Управление больше не зависает в машине: палец на педали или руле подхватывается снова", "Ложная «пауза» во время езды исправлена", "Вибрация как у геймпада: два мотора, плавный гул дороги, сильные удары при авариях"],
                    ["Controls no longer freeze in the car: a finger left on a pedal or the wheel is picked up again", "No more false 'pause' while driving", "Gamepad-like vibration: two motors, a smooth road hum, hard hits on crashes"]),
         ("1.2.12", ["Вибрация в машине, как задумано в игре для руля: аварии, удары, тряска на дороге и заносы", "Попадания по герою вибрируют сильнее", "Мод «Вырезанный контент»: свободная езда и 12 костюмов (по умолчанию выключен)"],
@@ -336,8 +346,9 @@ final class LauncherController: UIViewController {
         select(i, animated: true)
         switch i {
         case 0: start()
-        case 1: openSection(.settings)
-        case 2: openSection(.news)
+        case 1: freeRide = true; start()
+        case 2: openSection(.settings)
+        case 3: openSection(.news)
         default: openSection(.about)
         }
     }
@@ -894,6 +905,26 @@ final class LauncherController: UIViewController {
         setenv("MAFIA2RE_MOD_CUT_FREERIDE", mod && (d.object(forKey: "modCutStart") as? Int ?? 0) == 1 ? "1" : "0", 1)
         let outfit = d.object(forKey: "modCutOutfit") as? Int ?? 0
         setenv("MAFIA2RE_MOD_CUT_OUTFIT", mod && outfit >= 1 && outfit <= Self.modCutOutfits.count ? Self.modCutOutfits[outfit - 1].0 : "", 1)
+        setenv("MAFIA2RE_MOD_CUT_AUTOSTART", "0", 1)
+        if freeRide {
+            // The Free Ride button: the mod on for this start, straight through the menus into the free ride
+            // (m2_mod_cut.cpp ModCutAutostart), in a profile of its own: the free ride saves over Continue, and the
+            // story's save must stay where it is. The settings (profile.dat) are copied over once.
+            setenv("MAFIA2RE_MOD_CUT_CONTENT", "1", 1)
+            setenv("MAFIA2RE_MOD_CUT_FREERIDE", "1", 1)
+            setenv("MAFIA2RE_MOD_CUT_AUTOSTART", "1", 1)
+            setenv("MAFIA2RE_MOD_CUT_OUTFIT", outfit >= 1 && outfit <= Self.modCutOutfits.count ? Self.modCutOutfits[outfit - 1].0 : "", 1)
+            let fm = FileManager.default
+            let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            let ride = support.appendingPathComponent("userdata-freeride")
+            let saves = "2K Games/Mafia II/Saves/0"
+            let profile = ride.appendingPathComponent(saves + "/profile.dat")
+            try? fm.createDirectory(at: ride.appendingPathComponent(saves), withIntermediateDirectories: true)
+            if !fm.fileExists(atPath: profile.path) {
+                try? fm.copyItem(at: support.appendingPathComponent("userdata/" + saves + "/profile.dat"), to: profile)
+            }
+            setenv("MAFIA2RE_USERDATA_DIR", ride.path, 1)
+        }
         return Int32(d.object(forKey: "gameLanguage") as? Int ?? 0)
     }
 }

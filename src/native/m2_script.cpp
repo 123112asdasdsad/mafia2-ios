@@ -471,6 +471,7 @@ extern "C" void Hook_GameTick(Ctx* c) {
     if (frame < g_next_check || t_inside) return;
     g_next_check = frame + 4;  // the touch controls follow the game within a few frames
     ApplyCityDensity();
+    ModCutAutostart();  // the launcher's Free Ride button: through the menus (m2_mod_cut.cpp), only when asked
     ReadHudActions();
     ReadShopMenu();
     t_inside = true;

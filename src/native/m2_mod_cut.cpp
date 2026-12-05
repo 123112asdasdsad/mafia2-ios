@@ -8,14 +8,20 @@
 //                         (missionscript/freeraid_main.sds, scripts/missions/FreerideMain/FreerideScript.lua): summer
 //                         city, free-ride weather, Derek/Charlie/Brusky open, a garage of every car. It starts when the
 //                         game's mission number is 0; New Game passes 1, so the start call gets 0 instead.
+//   mod_cut_autostart = 1 the launcher's Free Ride button: the game goes straight into the free ride, its menus walked
+//                         by key presses (ModCutAutostart), in a profile of its own (userdata_dir set by the
+//                         launcher) so the story's Continue save is never touched.
 //   mod_cut_outfit = NAME A player model no shop or mission uses, put on once the player is on foot after a load:
 //                         Rags to Riches suits RTRD1 RTRD2 RTRH RTRKSL RTRL1 RTRL2 RTRPRA RTRVEZ (player/rtr*.sds) and
 //                         Joe as the player: JOED1 JOEL1 JOEH JOEPRA. Only names checked on the bench are accepted
 //                         (VITNAH_T, for one, crashes the game: its model data is incomplete).
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <string>
+
+#include <SDL2/SDL.h>
 
 #include "guest.h"
 
@@ -107,6 +113,48 @@ void DumpBlocksWith(const std::string& text) {
         a = e > a ? e : a + 0x1000;
     }
     Log("mod_cut: dump done, %d blocks with %s", n, text.c_str());
+}
+
+// The launcher's Free Ride button (setting mod_cut_autostart): from the title screen to the free ride without the
+// player touching the menus. Driven by what is on screen, not by a clock (a phone loads slower than the bench):
+//   no menu background yet (the title's "press any key")  Enter every 2.5 s
+//   the main menu's background video plays (bit 16)       Enter 1.5 s after it appears, then every 2 s: История
+//                                                         (selected first), then in the free-ride profile either the
+//                                                         difficulty (Средний preselected: a New Game) or История's
+//                                                         list with Продолжить first (the free ride's own save)
+//   the background stops (the loading screen) or a player  done
+// At most 8 presses in all; a movie playing (bit 4) holds them. The New Game itself becomes the free ride in
+// StartGame above (mod_cut_freeride).
+void InjectKey(SDL_Scancode sc, bool down);  // input.cpp
+void ModCutAutostart() {
+    static const bool on = On() && SettingInt("mod_cut_autostart", 0) != 0;
+    if (!on) return;
+    static bool done = false;
+    if (done) return;
+    using clk = std::chrono::steady_clock;
+    static clk::time_point next{}, menu_since{}, key_up{};
+    static int presses = 0;
+    static bool menu_seen = false, key_down = false;
+    const clk::time_point now = clk::now();
+    if (key_down && now >= key_up) { InjectKey(SDL_SCANCODE_RETURN, false); key_down = false; }
+    const int st = GameStateBits();
+    if (st & 1) { done = true; Log("mod_cut: autostart: in the game after %d presses", presses); return; }
+    if (st & 4) return;  // a movie (the logos): wait
+    const bool menu = (st & 16) != 0;
+    if (menu && !menu_seen) { menu_seen = true; menu_since = now; next = now + std::chrono::milliseconds(1500); }
+    if (!menu && menu_seen) {  // the menu went away: loading
+        done = true;
+        Log("mod_cut: autostart: the menu closed after %d presses (loading)", presses);
+        return;
+    }
+    if (presses >= 8 || key_down || now < next) return;
+    if (next == clk::time_point{}) { next = now + std::chrono::milliseconds(2500); return; }  // first sight of the title
+    InjectKey(SDL_SCANCODE_RETURN, true);
+    key_down = true;
+    key_up = now + std::chrono::milliseconds(150);
+    ++presses;
+    next = now + std::chrono::milliseconds(menu ? 2000 : 2500);
+    Log("mod_cut: autostart: Enter %d (%s)", presses, menu ? "main menu" : "title");
 }
 
 // From the game tick once the Lua state with the player is known (m2_script.cpp), once per state (a new game or a
