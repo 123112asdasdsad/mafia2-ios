@@ -1,0 +1,108 @@
+name: Build Mafia II iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 360
+    env:
+      MAFIA2RE_DATA: ${{ github.workspace }}/mafia2-re-data
+      M2_DATA: ${{ github.workspace }}/mafia2-re-data
+      GHIDRA_HOME: ${{ runner.temp }}/ghidra
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+      - name: Checkout private game data
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.MAFIA2_RE_DATA_REPOSITORY }}
+          token: ${{ secrets.MAFIA2_RE_DATA_TOKEN }}
+          path: mafia2-re-data
+          lfs: true
+      - name: Select Xcode and check private inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          xcodebuild -version | tee build/toolchain.log
+          xcode-select -p | tee -a build/toolchain.log
+          if [[ ! -f "$MAFIA2RE_DATA/game/pc/mafia2.exe" ]]; then
+            echo "::error::Missing game/pc/mafia2.exe in the private data repository. Provide your own supported GOG copy."
+            exit 1
+          fi
+          if [[ ! -f "$MAFIA2RE_DATA/physx/PhysXCore_283.dll" ]]; then
+            echo "::error::Missing physx/PhysXCore_283.dll in the private data repository."
+            exit 1
+          fi
+          if [[ ! -f "$MAFIA2RE_DATA/src/ffmpeg/configure" ]]; then
+            echo "::error::Missing src/ffmpeg source tree in the private data repository (FFmpeg 7.1 expected by apple/build-ffmpeg.sh)."
+            exit 1
+          fi
+          if [[ ! -f re/builds.txt ]]; then
+            echo "::error::Repository is missing re/builds.txt; cannot check the supported game build."
+            exit 1
+          fi
+          brew install --cask ghidra
+          app="$(find /Applications -path '*/support/analyzeHeadless' -print -quit)"
+          if [[ -z "$app" ]]; then
+            echo "::error::Ghidra analyzeHeadless was not found after installation."
+            exit 1
+          fi
+          GHIDRA_HOME="${app%/support/analyzeHeadless}"
+          echo "GHIDRA_HOME=$GHIDRA_HOME" >> "$GITHUB_ENV"
+      - name: Build SDL2, DXVK and MoltenVK for iOS
+        shell: bash
+        run: |
+          set -o pipefail
+          sh apple/build-deps.sh ios 2>&1 | tee build/apple-deps.log
+      - name: Build Bink FFmpeg for iOS
+        shell: bash
+        run: |
+          set -o pipefail
+          sh apple/build-ffmpeg.sh ios 2>&1 | tee build/ffmpeg.log
+      - name: Generate game code and build native iOS archives
+        shell: bash
+        run: |
+          set -o pipefail
+          sh apple/prepare-game.sh "$MAFIA2RE_DATA/game" "$MAFIA2RE_DATA/physx" ios 2>&1 | tee build/prepare-game.log
+      - name: Package and verify unsigned IPA
+        shell: bash
+        run: |
+          set -o pipefail
+          M2_GAME_EXE="$MAFIA2RE_DATA/game/pc/mafia2.exe" sh apple/make-ipa.sh 2>&1 | tee build/make-ipa.log
+          ipa=build/MafiaII.ipa
+          [[ -s "$ipa" ]] || { echo "::error::IPA was not created or is empty."; exit 1; }
+          unzip -t "$ipa" | tee build/ipa-archive-check.log
+          unzip -Z1 "$ipa" | grep -q '^Payload/MafiaII.app/Info.plist$' || {
+            echo "::error::IPA does not contain Payload/MafiaII.app/Info.plist."; exit 1;
+          }
+          unzip -p "$ipa" Payload/MafiaII.app/Info.plist > build/MafiaII-Info.plist
+          plutil -lint build/MafiaII-Info.plist
+          ditto -c -k --sequesterRsrc --keepParent "$ipa" build/MafiaII-ipa.zip
+          shasum -a 256 "$ipa" | tee build/MafiaII.ipa.sha256
+      - name: Upload IPA, ZIP and checksum
+        if: ${{ success() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: MafiaII-IPA-${{ github.run_number }}
+          path: |
+            build/MafiaII.ipa
+            build/MafiaII-ipa.zip
+            build/MafiaII.ipa.sha256
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload build logs on failure
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: MafiaII-build-logs-${{ github.run_number }}
+          path: build/*.log
+          if-no-files-found: warn
+          retention-days: 14
