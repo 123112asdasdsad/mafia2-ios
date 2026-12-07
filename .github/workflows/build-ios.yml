@@ -15,7 +15,6 @@ jobs:
     env:
       MAFIA2RE_DATA: ${{ github.workspace }}/mafia2-re-data
       M2_DATA: ${{ github.workspace }}/mafia2-re-data
-      GHIDRA_HOME: ${{ runner.temp }}/ghidra
     steps:
       - name: Checkout project
         uses: actions/checkout@v4
@@ -26,37 +25,25 @@ jobs:
           token: ${{ secrets.MAFIA2_RE_DATA_TOKEN }}
           path: mafia2-re-data
           lfs: true
-      - name: Select Xcode and check private inputs
+      - name: Check Xcode and private inputs
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p build
           xcodebuild -version | tee build/toolchain.log
           xcode-select -p | tee -a build/toolchain.log
-          if [[ ! -f "$MAFIA2RE_DATA/game/pc/mafia2.exe" ]]; then
-            echo "::error::Missing game/pc/mafia2.exe in the private data repository. Provide your own supported GOG copy."
-            exit 1
-          fi
-          if [[ ! -f "$MAFIA2RE_DATA/physx/PhysXCore_283.dll" ]]; then
-            echo "::error::Missing physx/PhysXCore_283.dll in the private data repository."
-            exit 1
-          fi
-          if [[ ! -f "$MAFIA2RE_DATA/src/ffmpeg/configure" ]]; then
-            echo "::error::Missing src/ffmpeg source tree in the private data repository (FFmpeg 7.1 expected by apple/build-ffmpeg.sh)."
-            exit 1
-          fi
-          if [[ ! -f re/builds.txt ]]; then
-            echo "::error::Repository is missing re/builds.txt; cannot check the supported game build."
-            exit 1
-          fi
+          [[ -f "$MAFIA2RE_DATA/game/pc/mafia2.exe" ]] || { echo "::error::Missing game/pc/mafia2.exe in private data repo."; exit 1; }
+          [[ -f "$MAFIA2RE_DATA/physx/PhysXCore_283.dll" ]] || { echo "::error::Missing physx/PhysXCore_283.dll in private data repo."; exit 1; }
+          [[ -f "$MAFIA2RE_DATA/src/ffmpeg/configure" ]] || { echo "::error::Missing src/ffmpeg source tree (FFmpeg 7.1)."; exit 1; }
+          [[ -f re/builds.txt ]] || { echo "::error::Repository lacks re/builds.txt."; exit 1; }
+      - name: Install Ghidra
+        shell: bash
+        run: |
+          set -euo pipefail
           brew install --cask ghidra
           app="$(find /Applications -path '*/support/analyzeHeadless' -print -quit)"
-          if [[ -z "$app" ]]; then
-            echo "::error::Ghidra analyzeHeadless was not found after installation."
-            exit 1
-          fi
-          GHIDRA_HOME="${app%/support/analyzeHeadless}"
-          echo "GHIDRA_HOME=$GHIDRA_HOME" >> "$GITHUB_ENV"
+          [[ -n "$app" ]] || { echo "::error::Ghidra analyzeHeadless not found."; exit 1; }
+          echo "GHIDRA_HOME=${app%/support/analyzeHeadless}" >> "$GITHUB_ENV"
       - name: Build SDL2, DXVK and MoltenVK for iOS
         shell: bash
         run: |
@@ -80,9 +67,7 @@ jobs:
           ipa=build/MafiaII.ipa
           [[ -s "$ipa" ]] || { echo "::error::IPA was not created or is empty."; exit 1; }
           unzip -t "$ipa" | tee build/ipa-archive-check.log
-          unzip -Z1 "$ipa" | grep -q '^Payload/MafiaII.app/Info.plist$' || {
-            echo "::error::IPA does not contain Payload/MafiaII.app/Info.plist."; exit 1;
-          }
+          unzip -Z1 "$ipa" | grep -q '^Payload/MafiaII.app/Info.plist$' || { echo "::error::IPA missing app Info.plist."; exit 1; }
           unzip -p "$ipa" Payload/MafiaII.app/Info.plist > build/MafiaII-Info.plist
           plutil -lint build/MafiaII-Info.plist
           ditto -c -k --sequesterRsrc --keepParent "$ipa" build/MafiaII-ipa.zip
