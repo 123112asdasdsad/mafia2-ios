@@ -72,6 +72,9 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          export TMPDIR="$RUNNER_TEMP/ghidra-tmp"
+          mkdir -p "$TMPDIR"
+          chmod 700 "$TMPDIR"
           sh apple/prepare-game.sh "$MAFIA2RE_DATA/game" "$MAFIA2RE_DATA/physx" ios 2>&1 | tee build/prepare-game.log
       - name: Package and verify unsigned IPA
         shell: bash
