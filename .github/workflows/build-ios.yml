@@ -64,6 +64,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          find "$MAFIA2RE_DATA/src/ffmpeg" -type f -name "*.sh" -exec chmod +x {} +
           chmod +x "$MAFIA2RE_DATA/src/ffmpeg/configure"
           sh apple/build-ffmpeg.sh ios 2>&1 | tee build/ffmpeg.log
       - name: Generate game code and build native iOS archives
