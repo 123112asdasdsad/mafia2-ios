@@ -16,17 +16,27 @@ one() {  # image, csv, memory
     [ -s "$2" ] && { echo "$(basename "$1"): already exported"; return; }
     mkdir -p "$(dirname "$2")" "build/ghidra/p_$(basename "$1")"
     start=$(date +%s)
-    GHIDRA_HEADLESS_MAXMEM=$3 "$GHIDRA/support/analyzeHeadless" "build/ghidra/p_$(basename "$1")" m2 -import "$1" -overwrite \
+    if GHIDRA_HEADLESS_MAXMEM=$3 "$GHIDRA/support/analyzeHeadless" "build/ghidra/p_$(basename "$1")" m2 -import "$1" -overwrite \
         -scriptPath "$ROOT/tools/ghidra" -postScript ExportFunctions.java "$ROOT/$2" -deleteProject \
-        > "build/ghidra/$(basename "$1").log" 2>&1
-    if [ -s "$2" ]; then echo "$(basename "$1"): $(($(wc -l < "$2") - 1)) functions, $(( $(date +%s) - start ))s"
-    else echo "$(basename "$1"): FAILED (build/ghidra/$(basename "$1").log)"; fi
+        > "build/ghidra/$(basename "$1").log" 2>&1; then
+        if [ -s "$2" ]; then echo "$(basename "$1"): $(($(wc -l < "$2") - 1)) functions, $(( $(date +%s) - start ))s"
+        else echo "$(basename "$1"): FAILED: Ghidra produced no CSV (build/ghidra/$(basename "$1").log)"; return 1; fi
+    else
+        echo "$(basename "$1"): FAILED: Ghidra exited with an error (build/ghidra/$(basename "$1").log)"
+        tail -40 "build/ghidra/$(basename "$1").log"
+        return 1
+    fi
 }
+pids=""
 one "$GAME/pc/mafia2.exe" re/decomp/functions.csv 10G &
+pids="$pids $!"
 for i in physxcore:PhysXCore_283 nxcooking:NxCooking_283 apex_release:APEX_release apex_clothing:APEX_Clothing \
          apex_destructible:APEX_Destructible apex_emitter:APEX_Emitter apex_iofx:APEX_IOFX apex_particles:APEX_Particles; do
     while [ "$(jobs -p | wc -l)" -ge 4 ]; do sleep 2; done
     one "$PHYSX/${i#*:}.dll" "re/decomp/${i%%:*}/functions.csv" 3G &
+    pids="$pids $!"
 done
-wait
+status=0
+for pid in $pids; do wait "$pid" || status=1; done
+[ "$status" -eq 0 ] || exit 1
 echo "export done"

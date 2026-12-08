@@ -36,6 +36,7 @@ jobs:
           [[ -f "$MAFIA2RE_DATA/physx/PhysXCore_283.dll" ]] || { echo "::error::Missing physx/PhysXCore_283.dll in private data repo."; exit 1; }
           [[ -f "$MAFIA2RE_DATA/src/ffmpeg/configure" ]] || { echo "::error::Missing src/ffmpeg source tree (FFmpeg 7.1)."; exit 1; }
           [[ -f re/builds.txt ]] || { echo "::error::Repository lacks re/builds.txt."; exit 1; }
+          [[ -f tools/ghidra/ExportFunctions.java ]] || { echo "::error::Missing tools/ghidra/ExportFunctions.java required to export the game function table."; exit 1; }
       - name: Set up Java 25 for Ghidra
         uses: actions/setup-java@v4
         with:
@@ -101,6 +102,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: MafiaII-build-logs-${{ github.run_number }}
-          path: build/*.log
+          path: |
+            build/*.log
+            build/ghidra/*.log
           if-no-files-found: warn
           retention-days: 14
