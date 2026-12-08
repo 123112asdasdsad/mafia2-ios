@@ -36,14 +36,25 @@ jobs:
           [[ -f "$MAFIA2RE_DATA/physx/PhysXCore_283.dll" ]] || { echo "::error::Missing physx/PhysXCore_283.dll in private data repo."; exit 1; }
           [[ -f "$MAFIA2RE_DATA/src/ffmpeg/configure" ]] || { echo "::error::Missing src/ffmpeg source tree (FFmpeg 7.1)."; exit 1; }
           [[ -f re/builds.txt ]] || { echo "::error::Repository lacks re/builds.txt."; exit 1; }
+      - name: Set up Java 25 for Ghidra
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
       - name: Install Ghidra
         shell: bash
         run: |
           set -euo pipefail
-          brew install --cask ghidra
-          app="$(find /Applications -path '*/support/analyzeHeadless' -print -quit)"
-          [[ -n "$app" ]] || { echo "::error::Ghidra analyzeHeadless not found."; exit 1; }
-          echo "GHIDRA_HOME=${app%/support/analyzeHeadless}" >> "$GITHUB_ENV"
+          brew install ghidra
+          ghidra_prefix="$(brew --prefix ghidra)"
+          GHIDRA_HOME="$ghidra_prefix/libexec"
+          [[ -x "$GHIDRA_HOME/support/analyzeHeadless" ]] || {
+            echo "::error::Homebrew installed Ghidra, but support/analyzeHeadless is missing under $GHIDRA_HOME."
+            exit 1
+          }
+          java -version 2>&1 | tee -a build/toolchain.log
+          echo "GHIDRA_HOME=$GHIDRA_HOME" >> "$GITHUB_ENV"
       - name: Build SDL2, DXVK and MoltenVK for iOS
         shell: bash
         run: |
