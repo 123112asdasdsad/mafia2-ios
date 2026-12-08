@@ -47,5 +47,5 @@ mkdir -p build/recomp/all
 PATH="$DATA/venv/bin:$PATH" sh tools/regen_main.sh
 PATH="$DATA/venv/bin:$PATH" sh tools/regen_main.sh  # the first run discovers more entries (README: run it twice)
 PATH="$DATA/venv/bin:$PATH" sh tools/regen_extra.sh
-make -C src/native PLATFORM=$P DXVK="$DATA/src/dxvk" -j"$(sysctl -n hw.ncpu)"
+make -C src/native PLATFORM=$P APPLE_DEPS="$DATA/$P" DXVK="$DATA/src/dxvk" -j"$(sysctl -n hw.ncpu)"
 echo "done: build/$P (open apple/ios/MafiaII.xcodeproj, or run build/macos/mafia2-native <game dir>)"
