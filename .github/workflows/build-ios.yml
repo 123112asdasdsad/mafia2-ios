@@ -63,7 +63,8 @@ jobs:
       - name: Build Bink FFmpeg for iOS
         shell: bash
         run: |
-          set -o pipefail
+          set -euo pipefail
+          chmod +x "$MAFIA2RE_DATA/src/ffmpeg/configure"
           sh apple/build-ffmpeg.sh ios 2>&1 | tee build/ffmpeg.log
       - name: Generate game code and build native iOS archives
         shell: bash
